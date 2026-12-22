@@ -4,6 +4,14 @@ All notable changes to this plugin. Versions follow [Semantic Versioning](https:
 
 No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
 
+## 0.4.0 - 2026-12-22
+
+### Added
+
+- Remote Start, a contact sensor that is open while remote use is switched on at the panel and the sauna can be started from
+  the app. It is closed while the door is open or the sauna is on, and shows "No Response" when the status is unknown. It is
+  on by default and has its own setting, `remoteStartSensor`. The README has steps to check it on your panel.
+
 ## 0.3.2 - 2026-12-22
 
 The plugin works exactly as in 0.3.1. Only the way new versions are published and the README's section about it changed.

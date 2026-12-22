@@ -73,6 +73,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private active: boolean | undefined;
   private status: XenioStatus | undefined;
   private statusCodes: unknown;
+  /** When the status was last reported; 0 once a session started or ended without a new one. */
+  private statusAt = 0;
   private readonly settings = new Map<SettingKey, boolean | number>();
   private readonly overrides = new Map<SettingKey, { value: boolean | number; until: number }>();
   private pushSeq = 0;
@@ -134,6 +136,17 @@ export class Sauna extends EventEmitter<{ change: [] }> {
 
   get doorOpen(): boolean | undefined {
     return this.status?.doorOpen;
+  }
+
+  /**
+   * Remote use is switched on at the panel and a start would pass the check.
+   * False while the sauna is on, or not yet known to be off: there is nothing to start.
+   */
+  get canStartRemotely(): boolean | undefined {
+    if (this.isOn || this.active !== false) return false;
+    // A push can renew the on/off state without the status, so the status has its own age.
+    if (!this.status || Date.now() - this.statusAt >= this.options.staleAfterMs) return undefined;
+    return this.status.remoteAllowed && !(this.options.requireDoorClosed && this.status.doorOpen);
   }
 
   get ready(): boolean {
@@ -225,10 +238,13 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     if (status) {
       this.status = status;
       this.statusCodes = state.statusCodes;
+      this.statusAt = Date.now();
     }
 
     const active = toBool(state.active);
     if (active !== undefined) {
+      // A session can end remote use, so a status from before the change says nothing about now.
+      if (active !== this.active && !status) this.statusAt = 0;
       this.lastStateAt = Date.now();
       if (active) {
         this.heatingDespiteOff = false;

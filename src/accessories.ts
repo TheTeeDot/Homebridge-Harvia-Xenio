@@ -10,6 +10,7 @@ export const ACCESSORY_LABELS: Record<AccessoryKind, string> = {
   temperatureSensor: 'Temperature',
   doorSensor: 'Door',
   readySensor: 'Ready',
+  remoteStartSensor: 'Remote Start',
   sessionTimer: 'Session Timer',
   light: 'Light',
   fan: 'Fan',
@@ -99,6 +100,13 @@ export class SaunaAccessory {
           () => (sauna.ready ? CONTACT_NOT_DETECTED : CONTACT_DETECTED));
         break;
       }
+      case 'remoteStartSensor':
+        // Open means that it can be started, to match the Ready sensor.
+        this.bind(this.service(S.ContactSensor), C.ContactSensorState, () => {
+          if (sauna.canStartRemotely === undefined) return undefined;
+          return sauna.canStartRemotely ? C.ContactSensorState.CONTACT_NOT_DETECTED : C.ContactSensorState.CONTACT_DETECTED;
+        });
+        break;
       case 'sessionTimer':
         this.buildSessionTimer();
         break;

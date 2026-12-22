@@ -20,6 +20,7 @@ export const FEATURE_DEFAULTS = {
   temperatureSensor: true,
   doorSensor: true,
   readySensor: true,
+  remoteStartSensor: true,
   sessionTimer: true,
   light: true,
   fan: false,

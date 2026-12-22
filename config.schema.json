@@ -51,6 +51,12 @@
         "default": true,
         "description": "A contact sensor: open means the sauna is ready, closed means it is not."
       },
+      "remoteStartSensor": {
+        "title": "Remote start sensor",
+        "type": "boolean",
+        "default": true,
+        "description": "A contact sensor: open means that remote use is switched on at the panel and the sauna can be started from the app, closed means that it cannot."
+      },
       "sessionTimer": {
         "title": "Session timer",
         "type": "boolean",
@@ -88,8 +94,8 @@
       "title": "Accessories",
       "description": "The heater is always there. Switch on the extras that your sauna has.",
       "items": [
-        "temperatureSensor", "doorSensor", "readySensor", "sessionTimer", "light", "fan", "steamer",
-        "humiditySensor", "aroma", "dehumidifier", "autoLight", "autoFan", "powerSwitch"
+        "temperatureSensor", "doorSensor", "readySensor", "remoteStartSensor", "sessionTimer", "light", "fan",
+        "steamer", "humiditySensor", "aroma", "dehumidifier", "autoLight", "autoFan", "powerSwitch"
       ]
     },
     { "type": "fieldset", "title": "Advanced", "expandable": true, "items": ["readyTemperature", "pollSeconds"] }
