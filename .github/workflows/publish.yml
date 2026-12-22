@@ -1,13 +1,15 @@
-# Publishes to npm when a version tag such as v1.2.3 is pushed, then creates the
-# GitHub release. Both use the notes in CHANGELOG.md.
+# Publishes to npm when package.json on main holds a version that npm does not
+# have yet, then creates the version tag and the GitHub release. Both use the
+# notes in CHANGELOG.md. Any other change to main publishes nothing.
 #
 # npm trusts this file by its name and this repository, so there is no npm token
-# to store. The very first version has to be published by hand.
+# to store. Renaming the file breaks publishing.
 name: Publish
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [package.json]
 
 permissions: {}
 
@@ -19,6 +21,9 @@ jobs:
     permissions:
       contents: read
       id-token: write # lets npm verify that this workflow is the publisher
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      is_new: ${{ steps.check.outputs.is_new }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -26,48 +31,43 @@ jobs:
           node-version: 24 # trusted publishing needs npm 11.5.1 or later
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check the tag, the notes and npm
+      - name: Is this a new version?
         id: check
         run: |
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
-            exit 1
-          fi
-          node scripts/release-notes.mjs "$version"
           status=$(curl -sS -o versions.json -w '%{http_code}' "https://registry.npmjs.org/$name")
-          if [ "$status" = 404 ]; then
-            echo "::error::$name is not on npm yet. Publish the first version by hand, then link this workflow."
-            exit 1
-          elif [ "$status" != 200 ]; then
+          if [ "$status" != 200 ]; then
             echo "::error::npm answered with HTTP $status"
             exit 1
           fi
-          published=$(node -p "Object.hasOwn(JSON.parse(fs.readFileSync('versions.json')).versions, '$version')")
+          is_new=$(node -p "!Object.hasOwn(JSON.parse(fs.readFileSync('versions.json')).versions, '$version')")
           rm versions.json
-          echo "published=$published" >> "$GITHUB_OUTPUT"
+          if [ "$is_new" = true ]; then
+            node scripts/release-notes.mjs "$version"
+          else
+            echo "Version $version is on npm already. Nothing to publish."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_new=$is_new" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts
-        if: steps.check.outputs.published == 'false'
+        if: steps.check.outputs.is_new == 'true'
       # Runs the tests and the build first, through "prepublishOnly".
       - run: npm publish --access public
-        if: steps.check.outputs.published == 'false'
+        if: steps.check.outputs.is_new == 'true'
 
   release:
     needs: npm
+    if: needs.npm.outputs.is_new == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Put the notes on the GitHub release
+      - name: Create the tag and the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.npm.outputs.version }}
         run: |
-          node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > notes.md
-          # The tag may have been made by creating the release on the GitHub website.
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          fi
+          node scripts/release-notes.mjs "$VERSION" > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
