@@ -109,14 +109,13 @@ export class RealtimeFeed {
           }));
           break;
         }
-        case 'start_ack':
-          this.attempts = 0;
-          break;
         case 'data':
           this.attempts = 0;
           this.deliver(message);
           break;
         case 'ka':
+          // Not on "start_ack": a server that accepts and then hangs up must not be called every second.
+          this.attempts = 0;
           if (Date.now() - openedAt >= this.renewAfterMs) {
             socket.send(JSON.stringify({ id, type: 'stop' }));
             this.dropSocket();

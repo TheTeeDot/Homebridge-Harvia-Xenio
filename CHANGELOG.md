@@ -4,6 +4,24 @@ All notable changes to this plugin. Versions follow [Semantic Versioning](https:
 
 No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
 
+## 0.4.1 - 2026-12-22
+
+### Fixed
+
+- Pressing Off during a start, or just after a failed one, could end the follow-up too early: a start that reached the
+  panel late could then leave the heater on.
+- If Harvia wrongly says the sauna is off while it is heating, Off was sent only once and Home showed off for a minute or
+  two. Off is now repeated until the measurements say that the heater is off, and Home shows on until then.
+- Ready could open at the start of a session, because of the status from the session before.
+- Remote Start could open while a failed start was still being cancelled.
+- If Harvia keeps refusing the login token, the plugin no longer logs in again on every request, only once in five minutes.
+- A live connection that Harvia accepts and then ends at once is retried less and less often, not every second or two.
+
+### Changed
+
+- A burst of setting changes is followed by one check instead of one for each change.
+- The login address is checked before the login is sent there.
+
 ## 0.4.0 - 2026-12-22
 
 ### Added

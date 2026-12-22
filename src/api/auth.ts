@@ -5,6 +5,9 @@ const LOGIN_TIMEOUT_MS = 30_000;
 /** Do not hammer the login with a wrong password: that can lock the account. */
 const REFUSED_LOGIN_PAUSE_MS = 15 * 60_000;
 
+/** After one new login for a refused token, a next refusal is not solved by logging in yet again. */
+const RELOGIN_PAUSE_MS = 5 * 60_000;
+
 const CREDENTIAL_ERRORS = new Set([
   'NotAuthorizedException',
   'UserNotFoundException',
@@ -39,6 +42,7 @@ export class CognitoTokens implements TokenSource {
   private session: CognitoAuth | undefined;
   private pending: Promise<string> | undefined;
   private lastToken: string | undefined;
+  private invalidatedAt = -Infinity;
   private refused: { until: number; error: CredentialsError } | undefined;
 
   constructor(
@@ -57,7 +61,9 @@ export class CognitoTokens implements TokenSource {
   }
 
   invalidate(token: string): void {
-    if (token === this.lastToken) this.session = undefined;
+    if (token !== this.lastToken || Date.now() - this.invalidatedAt < RELOGIN_PAUSE_MS) return;
+    this.invalidatedAt = Date.now();
+    this.session = undefined;
   }
 
   private async obtain(): Promise<string> {

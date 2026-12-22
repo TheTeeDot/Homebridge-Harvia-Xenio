@@ -5,6 +5,8 @@ import { ApiError, ConnectionError, errorText, TokenRejectedError } from './erro
 const DISCOVERY_URL = 'https://prod.myharvia-cloud.net';
 const REQUEST_TIMEOUT_MS = 20_000;
 const APPSYNC_URL = /^https:\/\/([\w-]+)\.appsync-api\.([\w-]+)\.amazonaws\.com\/graphql$/;
+/** The region in it becomes part of the login address. */
+const USER_POOL_ID = /^[a-z0-9-]+_[A-Za-z0-9]+$/;
 
 export type Endpoint = 'users' | 'device' | 'data';
 
@@ -179,7 +181,7 @@ export class HarviaClient implements SaunaCloud {
 
   private async userPool(): Promise<UserPool> {
     const { userPoolId, clientId } = await this.discover('users');
-    if (typeof userPoolId !== 'string' || typeof clientId !== 'string') {
+    if (typeof userPoolId !== 'string' || !USER_POOL_ID.test(userPoolId) || typeof clientId !== 'string') {
       throw new ApiError('Harvia sent no login configuration');
     }
     return { userPoolId, clientId };
