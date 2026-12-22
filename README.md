@@ -136,6 +136,14 @@ Turning off the accessory in the plugin settings only hides it. It does not chan
 `npm test` builds the plugin and runs it inside the real Homebridge API against a local stand-in for the Harvia cloud.
 No Harvia account is used.
 
+### Releasing
+
+1. Raise the version with `npm version <version> --no-git-tag-version` and add its notes to [CHANGELOG.md](CHANGELOG.md).
+2. Once that is on `main`, push a tag with the same version, such as `v1.2.3`.
+
+The [publish workflow](.github/workflows/publish.yml) then tests, publishes to npm and creates the GitHub release with the
+same notes.
+
 ## Credits and licence
 
 [MIT](LICENSE). Built on what [ha-harvia-sauna](https://github.com/WiesiDeluxe/ha-harvia-sauna) and
