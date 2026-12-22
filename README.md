@@ -20,19 +20,15 @@ this step for you.
 You need Homebridge 1.8 or later (2.x included), Node.js 22, 24 or 26, and a sauna that works in the MyHarvia app.
 Fenix panels (the "MyHarvia 2" app) are not supported.
 
-The plugin is not on npm yet. To install it from source on the Homebridge machine:
+In the Homebridge UI, open **Plugins**, search for `homebridge-harvia-xenio` and install it. Or, in a terminal on a machine
+that runs Homebridge as a service:
 
 ```bash
-git clone https://github.com/TheTeeDot/homebridge-harvia-xenio.git
-cd homebridge-harvia-xenio
-npm ci
-npm run build
-npm pack
+sudo hb-service add homebridge-harvia-xenio
 ```
 
-Then install the `.tgz` file that `npm pack` made, with `npm install` in your Homebridge storage folder (`hb-service add`
-and the Homebridge UI only install from npm). Restart Homebridge, open the plugin's settings, and enter your MyHarvia email
-and password. Running it as a child bridge is recommended.
+Then open the plugin's settings, enter your MyHarvia email and password, and restart Homebridge. Running it as a child
+bridge is recommended.
 
 Homebridge stores the password as plain text in its `config.json`, so use one that you use nowhere else.
 

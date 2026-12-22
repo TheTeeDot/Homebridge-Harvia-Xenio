@@ -6,6 +6,8 @@ No version has been tried on a real sauna yet. They were tested against a stand-
 
 ## 0.3.0 - 2026-12-22
 
+The first version on npm.
+
 ### Changed
 
 - While the panel dries the cabin after a session, the sauna now shows as off and the Dehumidifier accessory shows the
@@ -23,6 +25,8 @@ No version has been tried on a real sauna yet. They were tested against a stand-
 
 ## 0.2.0 - 2026-12-22
 
+Only on GitHub, not on npm.
+
 ### Changed
 
 - The Ready sensor is now a contact sensor: **open means ready, closed means not ready**. Automations that used the
@@ -33,7 +37,7 @@ No version has been tried on a real sauna yet. They were tested against a stand-
 
 ## 0.1.0 - 2026-12-22
 
-First version.
+First version. Only on GitHub, not on npm.
 
 - Heater control from 40 to 110 °C, with sensors for temperature, door and "ready", and a session timer.
 - Optional accessories for the light, fan, steamer, humidity, aroma, dehumidifier, automatic light, automatic fan and a
