@@ -585,3 +585,81 @@ test('one frame dated in the future does not block the ones after it', async () 
   sauna.applyTelemetry(frame({ temperature: 25 }));
   assert.equal(sauna.temperature, 25);
 });
+
+test('"off" during or after a failed start also catches a start that arrives late', async () => {
+  for (const pressOffDuringStart of [true, false]) {
+    const { cloud, sauna } = await setup();
+    cloud.onSend = (payload) => {
+      if (!payload.active) return undefined;
+      if (pressOffDuringStart) return new Promise(() => undefined);
+      throw new Error('connection lost');
+    };
+    const start = assert.rejects(sauna.turnOn());
+    await sleep(5);
+    await sauna.turnOff();
+    await start;
+    setTimeout(() => (cloud.reported.active = 1), 45); // after the first check, before the second
+    await sleep(150);
+    assert.equal(cloud.reported.active, 0, `during the start: ${pressOffDuringStart}`);
+  }
+});
+
+test('when the state is wrong about "off", only the measurements confirm an "off"', async () => {
+  const { cloud, sauna, logs } = await setup();
+  let at = Date.now();
+  let heatOn = true;
+  const measure = (): void => sauna.applyTelemetry(frame({ heatOn, temperature: 70 }, ++at));
+  measure();
+  await sleep(50);
+  measure();
+  await sleep(5);
+  measure();
+  assert.equal(sauna.isOn, true);
+  const timer = setInterval(measure, 5);
+  try {
+    await sauna.turnOff();
+    await sleep(50);
+    assert.equal(sauna.isOn, true, 'still heating, so still on');
+    assert.ok(cloud.sent.length >= 2, '"off" is sent again');
+    heatOn = false;
+    await sleep(50);
+    const { length } = cloud.sent;
+    assert.equal(sauna.isOn, false);
+    await sleep(80);
+    assert.equal(cloud.sent.length, length, 'no more once the heat is off');
+    assert.ok(!logs.some((line) => /MAY STILL BE ON/.test(line)));
+  } finally {
+    clearInterval(timer);
+  }
+});
+
+test('ready: ignores the status of an earlier session', async () => {
+  const { sauna } = await setup({ active: 1, statusCodes: 12 | 32 });
+  assert.equal(sauna.ready, true);
+  sauna.applyState({ active: 0 });
+  sauna.applyState({ active: 1 });
+  assert.equal(sauna.ready, false);
+  sauna.applyState({ statusCodes: 12 | 32 });
+  assert.equal(sauna.ready, true);
+});
+
+test('a remote start is not offered while a failed one is being cancelled', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.onSend = (payload) => {
+    if (payload.active) throw new Error('connection lost');
+  };
+  await assert.rejects(sauna.turnOn());
+  assert.equal(sauna.canStartRemotely, false);
+  let shown: boolean | undefined;
+  sauna.on('change', () => (shown = sauna.canStartRemotely));
+  await sleep(120);
+  assert.equal(shown, true, 'offered again, and HomeKit is told');
+});
+
+test('a burst of setting changes is checked once', async () => {
+  const { cloud, sauna } = await setup();
+  const { reads } = cloud;
+  for (let target = 70; target < 80; target += 1) await sauna.setTargetTemperature(target);
+  await sleep(120);
+  assert.equal(cloud.reads, reads + 1);
+});

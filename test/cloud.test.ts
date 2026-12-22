@@ -114,6 +114,37 @@ test('a refused live subscription gets a new token', async () => {
   assert.equal(harvia.sockets[1]!.start.payload.extensions.authorization.Authorization, 'token-2');
 });
 
+test('a feed that is accepted and then ended is retried more and more slowly', async () => {
+  harvia.keepAliveMs = 10_000;
+  const debug: string[] = [];
+  const feed = new RealtimeFeed(client, 'device', 'email', () => undefined, (message) => debug.push(message));
+  feed.start();
+  for (const count of [1, 2]) {
+    await until(() => harvia.sockets.length === count, 'the subscription');
+    harvia.sockets[count - 1]!.socket.send('{"type":"start_ack"}');
+    harvia.sockets[count - 1]!.socket.send('{"type":"complete"}');
+    await until(() => debug.length === count, 'the reconnect to be planned');
+  }
+  feed.stop();
+  assert.match(debug[1]!, /reconnecting in [23] s/);
+});
+
+test('the login only goes to an Amazon address', async () => {
+  const discovery = createServer((_request, response) => void response.end(
+    JSON.stringify({ endpoint: 'x', userPoolId: 'evil.example/_x', clientId: 'c' }),
+  ));
+  await new Promise<void>((resolve) => discovery.listen(0, '127.0.0.1', resolve));
+  try {
+    const strict = new HarviaClient('user@example.com', 'secret', {
+      discoveryUrl: `http://127.0.0.1:${(discovery.address() as AddressInfo).port}`, allowAnyEndpoint: true,
+    });
+    await assert.rejects(strict.getDeviceIds(), /no login configuration/);
+  } finally {
+    discovery.closeAllConnections();
+    discovery.close();
+  }
+});
+
 test('logs in with SRP, shares one login, and pauses after a refusal', async () => {
   const cognito = await fakeCognito('user@example.com', 'right');
   try {
@@ -129,6 +160,10 @@ test('logs in with SRP, shares one login, and pauses after a refusal', async () 
     good.invalidate(a);
     await good.getIdToken();
     assert.equal(cognito.logins(), 2);
+
+    good.invalidate(await good.getIdToken());
+    await good.getIdToken();
+    assert.equal(cognito.logins(), 2, 'a token that keeps being refused does not cause a login each time');
 
     const bad = new CognitoTokens('user@example.com', 'wrong', pool);
     await assert.rejects(bad.getIdToken(), /refused the login/);

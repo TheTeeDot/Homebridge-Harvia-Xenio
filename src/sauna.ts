@@ -91,6 +91,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private offPending = false;
   /** Whether the state went from "on" to "off" since the last off command. */
   private offConfirmed = false;
+  /** Counts setting changes, so that a burst of them is followed by one check. */
+  private changeSeq = 0;
 
   private frame: { data: JsonObject; receivedAt: number; timestamp: number | undefined } | undefined;
   private mismatchRechecked = false;
@@ -144,6 +146,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
    */
   get canStartRemotely(): boolean | undefined {
     if (this.isOn || this.active !== false) return false;
+    // A failed start may still arrive, and is being cancelled.
+    if (this.startUnsettled && this.offPending) return false;
     // A push can renew the on/off state without the status, so the status has its own age.
     if (!this.status || Date.now() - this.statusAt >= this.options.staleAfterMs) return undefined;
     return this.status.remoteAllowed && !(this.options.requireDoorClosed && this.status.doorOpen);
@@ -362,7 +366,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
 
   private hasReachedReady(): boolean {
     const fixed = this.options.readyTemperature;
-    if (fixed === undefined && this.active === true && this.status?.targetReached) return true;
+    // The status of an earlier session (statusAt is 0) says nothing about this one.
+    if (fixed === undefined && this.active === true && this.statusAt > 0 && this.status?.targetReached) return true;
     const threshold = fixed ?? this.number('targetTemp');
     const temperature = toNumber(this.frame?.data.temperature);
     // The last frame of yesterday's session must not count for today's.
@@ -468,8 +473,12 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     this.offPending = true;
     this.expectedActive = undefined;
     this.offConfirmed = false;
-    this.heatingDespiteOff = false;
-    this.mismatchRechecked = false;
+    // The state said "off" while the heater ran, so only the measurements can confirm this "off".
+    const stateIsWrong = this.isHeatingDespiteOff && !this.isDrying;
+    if (!stateIsWrong) {
+      this.heatingDespiteOff = false;
+      this.mismatchRechecked = false;
+    }
     this.offSince = Date.now();
     // No session is known to end here, so lasting heat must not pass for drying.
     if (this.active === false) this.dryingPossible = false;
@@ -478,9 +487,10 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       await this.send({ active: 0 }, this.deadline());
       sent = true;
       this.log.info('Off sent to the sauna.');
-      if (seq === this.powerSeq && this.active !== false) this.expectedActive = false;
+      if (seq === this.powerSeq && (this.active !== false || stateIsWrong)) this.expectedActive = false;
     } finally {
-      if (seq === this.powerSeq) this.ensureOff(seq, sent);
+      // A start that was cut short may arrive after this "off", as in cancelStart().
+      if (seq === this.powerSeq) this.ensureOff(seq, sent, this.startUnsettled ? 2 : 1, stateIsWrong);
       this.changed();
     }
   }
@@ -507,15 +517,20 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     return true;
   }
 
-  private ensureOff(seq: number, sent: boolean, minimumChecks = 1): void {
-    void this.offLoop(seq, sent, minimumChecks)
+  private ensureOff(seq: number, sent: boolean, minimumChecks: number, needsMeasurement = false): void {
+    void this.offLoop(seq, sent, minimumChecks, needsMeasurement)
       .catch((error: unknown) => this.log.error(errorText(error)))
       .finally(() => {
-        if (seq === this.powerSeq) this.offPending = false;
+        if (seq !== this.powerSeq) return;
+        this.offPending = false;
+        this.changed();
       });
   }
 
-  private async offLoop(seq: number, sent: boolean, minimumChecks: number): Promise<void> {
+  private async offLoop(seq: number, sent: boolean, minimumChecks: number, needsMeasurement: boolean): Promise<void> {
+    const startedAt = Date.now();
+    const measuredOff = (): boolean =>
+      this.frame !== undefined && this.frame.receivedAt >= startedAt && toBool(this.frame.data.heatOn) === false;
     const isCurrent = (): boolean => seq === this.powerSeq && !this.disposed;
     const sendOff = async (): Promise<void> => {
       try {
@@ -542,7 +557,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       this.changed();
       // offConfirmed and on again means that someone started it at the panel.
       if (sent && this.offConfirmed && this.active) return;
-      if (sent && checked && this.active === false) {
+      if (sent && checked && this.active === false && (!needsMeasurement || measuredOff())) {
         offReports += 1;
         if (offReports >= minimumChecks) {
           this.startUnsettled = false;
@@ -626,8 +641,9 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     const until = Date.now() + this.timings.settle;
     for (const [key, value] of values) this.overrides.set(key, { value, until });
     this.changed();
+    const seq = ++this.changeSeq;
     void this.wait(this.timings.settle + 50).then(async (elapsed) => {
-      if (elapsed) await this.refresh();
+      if (elapsed && seq === this.changeSeq) await this.refresh();
     }).catch((error: unknown) => {
       this.log.debug(`Could not check the change: ${errorText(error)}`);
       this.changed();
