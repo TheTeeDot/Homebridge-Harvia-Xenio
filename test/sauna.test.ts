@@ -115,6 +115,43 @@ test('the start check uses the current door state, not the last known one', asyn
   assert.deepEqual(cloud.sent, [{ active: 1 }]);
 });
 
+test('a remote start is offered only when the sauna is off and would accept one', async () => {
+  for (const [statusCodes, options, expected] of [
+    [12, {}, true], [4, {}, false], [14, {}, false], [14, { requireDoorClosed: false }, true],
+    [4, { requireRemoteStart: false }, false], [undefined, {}, undefined], ['junk', {}, undefined],
+  ] as const) {
+    const { sauna } = await setup({ statusCodes }, options);
+    assert.equal(sauna.canStartRemotely, expected, `${statusCodes} ${JSON.stringify(options)}`);
+  }
+  assert.equal((await setup({ active: 1 })).sauna.canStartRemotely, false, 'already on');
+});
+
+test('a remote start is not offered from a start until "off" is confirmed', async () => {
+  const { cloud, sauna } = await setup();
+  await sauna.turnOn();
+  assert.equal(sauna.canStartRemotely, false, 'start sent');
+  sauna.applyState({ active: 1 });
+  cloud.obeys = false;
+  await sauna.turnOff();
+  assert.equal(sauna.isOn, false);
+  assert.equal(sauna.canStartRemotely, false, 'off sent, not confirmed');
+  sauna.applyState({ active: 0 });
+  assert.equal(sauna.canStartRemotely, undefined, 'the status from before the session does not count');
+  sauna.applyState({ active: 0, statusCodes: 4 });
+  assert.equal(sauna.canStartRemotely, false);
+  sauna.applyState({ statusCodes: 12 });
+  assert.equal(sauna.canStartRemotely, true);
+});
+
+test('an old status is not renewed by news about something else', async () => {
+  const { sauna } = await setup({}, { staleAfterMs: 40 });
+  assert.equal(sauna.canStartRemotely, true);
+  await sleep(50);
+  sauna.applyState({ active: 0, light: 1 });
+  assert.equal(sauna.reachable, true);
+  assert.equal(sauna.canStartRemotely, undefined);
+});
+
 test('each start check can be switched off by itself', async () => {
   const { cloud, sauna } = await setup({ statusCodes: 4 }, { requireRemoteStart: false });
   await sauna.turnOn();

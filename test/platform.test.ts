@@ -70,7 +70,7 @@ test('creates the default accessories, and nothing that could surprise', async (
   launch();
   await until(() => harvia.sockets.length === 4, 'the live feeds');
   assert.deepEqual([...accessories.keys()].sort(),
-    ['doorSensor', 'light', 'readySensor', 'sessionTimer', 'temperatureSensor', 'thermostat']);
+    ['doorSensor', 'light', 'readySensor', 'remoteStartSensor', 'sessionTimer', 'temperatureSensor', 'thermostat']);
   assert.deepEqual(harvia.commands, [], 'starting the plugin sends no command');
   assert.equal(await get('thermostat', 'Thermostat', 'TargetHeatingCoolingState'), 0);
   assert.equal(await get('thermostat', 'Thermostat', 'TargetTemperature'), 80);
@@ -80,7 +80,7 @@ test('creates the default accessories, and nothing that could surprise', async (
 test('every accessory reads and writes the right cloud field', async () => {
   launch(everything);
   await until(() => harvia.sockets.length === 4, 'the live feeds');
-  assert.equal(accessories.size, 14);
+  assert.equal(accessories.size, 15);
   const writes: [string, string, string, string | number | boolean, Record<string, unknown>][] = [
     ['thermostat', 'Thermostat', 'TargetTemperature', 95, { targetTemp: 95 }],
     ['thermostat', 'Thermostat', 'TargetTemperature', 110, { targetTemp: 110 }],
@@ -119,6 +119,26 @@ test('live updates reach HomeKit', async () => {
   assert.equal(value('powerSwitch', 'Switch', 'On'), true);
   const remaining = Number(await get('sessionTimer', 'Valve', 'RemainingDuration'));
   assert.ok(remaining > 5390 && remaining <= 5400, String(remaining));
+});
+
+test('the remote start sensor is open only while the sauna can be started', async () => {
+  harvia.state.statusCodes = 4;
+  launch();
+  await until(() => harvia.sockets.length === 4, 'the live feeds');
+  const sensor = ['remoteStartSensor', 'ContactSensor', 'ContactSensorState'] as const;
+  assert.equal(await get(...sensor), 0, 'closed while remote use is off');
+  harvia.pushState({ active: 0, statusCodes: 12 });
+  await until(() => characteristic(...sensor).value === 1, 'it to open');
+  harvia.pushState({ statusCodes: 14 });
+  await until(() => characteristic(...sensor).value === 0, 'it to close with the door open');
+  assert.deepEqual(harvia.commands, []);
+});
+
+test('the remote start sensor gives no response when the status is missing', async () => {
+  delete (harvia.state as Record<string, unknown>).statusCodes;
+  launch();
+  await until(() => harvia.sockets.length === 4, 'the live feeds');
+  await assert.rejects(async () => get('remoteStartSensor', 'ContactSensor', 'ContactSensorState'));
 });
 
 test('a refused start is an error in HomeKit, with the reason in the log', async () => {

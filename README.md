@@ -42,6 +42,7 @@ Each feature is an accessory of its own. "Sauna" stands for the name set in the 
 | Sauna Temperature | Temperature sensor | on | Cabin temperature, for automations |
 | Sauna Door | Contact sensor | on | Open or closed |
 | Sauna Ready | Contact sensor | on | **Open = ready, closed = not ready.** Opens once the target (or your own "ready" temperature) is reached, and closes when the sauna goes off |
+| Sauna Remote Start | Contact sensor | on | **Open = you can start the sauna from the app, closed = you cannot.** See [Remote start sensor](#remote-start-sensor) |
 | Sauna Session Timer | Valve | on | Session length in whole hours, and time left. It can stop the sauna but not start it |
 | Sauna Light | Light | on | Cabin light |
 | Sauna Fan | Fan | off | Fan on or off |
@@ -75,6 +76,32 @@ known state. If the state says off but the sauna keeps reporting heat, it is sho
 temperature can therefore lower the target humidity.
 
 **After a restart.** The plugin never sends a command by itself when it starts.
+
+### Remote start sensor
+
+This sensor opens once remote use is switched on at the panel (the three-second hold). It uses the same status as the check
+before a start, so it follows these rules:
+
+| Situation | Sensor |
+|---|---|
+| The sauna is off, remote use is on and the door is closed | Open |
+| Remote use is off | Closed |
+| The door is open | Closed, because a start would be refused. With `requireDoorClosed` off, the door is ignored |
+| The sauna is on, or an "off" is not confirmed yet | Closed, because there is nothing to start |
+| The sauna is drying | Whatever the panel reports: open only if it still allows a remote start |
+| The status is missing or too old | No Response, never open |
+
+An open sensor is not a safety check. Look at the heater before you start it.
+
+**Check it on your panel.** Which status means "remote use is on" was worked out by users of other panels. To test yours,
+without starting the heater:
+
+1. With the sauna off, open the door and close it again. The sensor should be closed.
+2. Hold the heater button for three seconds. The sensor should open, within about a minute at most.
+3. Open the door. The sensor should close.
+4. Close the door. On a panel with a door switch the sensor should stay closed until you hold the button again.
+
+If a step goes differently, the panel uses the status in another way. Please open an issue and say which step it was.
 
 ### Drying
 
@@ -116,7 +143,7 @@ Turning off the accessory in the plugin settings only hides it. It does not chan
 | `requireRemoteStart` | `true` | Refuse a start while remote use is off at the panel |
 | `readyTemperature` | target | Fixed temperature in °C for the Ready sensor |
 | `pollSeconds` | `60` | Seconds between checks (30 to 600), next to the live updates |
-| `temperatureSensor`, `doorSensor`, `readySensor`, `sessionTimer`, `light` | `true` | Show the accessory |
+| `temperatureSensor`, `doorSensor`, `readySensor`, `remoteStartSensor`, `sessionTimer`, `light` | `true` | Show the accessory |
 | `fan`, `steamer`, `humiditySensor`, `aroma`, `dehumidifier`, `autoLight`, `autoFan`, `powerSwitch` | `false` | Show the accessory |
 
 ## Known limits
