@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { Sauna, TIMINGS, wholeDegrees, type SaunaOptions } from '../src/sauna.js';
+import { decodeStatus, toBool, type JsonObject } from '../src/status.js';
+import { parseSettings } from '../src/settings.js';
+import { homeKitName } from '../src/platform.js';
+import { sleep, until } from './fake-harvia.js';
+
+const FAST = {
+  ...TIMINGS, commandDeadline: 80, settle: 20, startConfirm: 60, startRecheck: 20,
+  offChecks: [30, 30, 30], heatMismatch: 40,
+};
+const IDLE = { active: 0, statusCodes: 12, targetTemp: 80, targetRh: 0, onTime: 360, light: 0 };
+
+class FakeCloud {
+  reported: JsonObject = { ...IDLE };
+  sent: JsonObject[] = [];
+  obeys = true;
+  reads = 0;
+  onRead: (() => Promise<void> | void) | undefined;
+  onSend: ((payload: JsonObject) => Promise<void> | void) | undefined;
+
+  async getDeviceState(): Promise<JsonObject> {
+    this.reads += 1;
+    await this.onRead?.();
+    return { ...this.reported };
+  }
+
+  async requestStateChange(_id: string, payload: JsonObject): Promise<void> {
+    this.sent.push(payload);
+    await this.onSend?.(payload);
+    if (this.obeys) Object.assign(this.reported, payload);
+  }
+}
+
+const open: Sauna[] = [];
+afterEach(() => open.splice(0).forEach((sauna) => sauna.dispose()));
+
+async function setup(reported: JsonObject = {}, options: Partial<SaunaOptions> = {}) {
+  const cloud = new FakeCloud();
+  Object.assign(cloud.reported, reported);
+  const logs: string[] = [];
+  const add = (message: string): void => void logs.push(message);
+  const sauna = new Sauna('xenio-1', cloud, {
+    requireDoorClosed: true, requireRemoteStart: true, readyTemperature: undefined, staleAfterMs: 60_000, ...options,
+  }, { info: add, warn: add, error: add, debug: add }, FAST);
+  open.push(sauna);
+  await sauna.refresh();
+  return { cloud, sauna, logs };
+}
+
+const frame = (data: JsonObject, timestamp = Date.now()) => ({ data, timestamp });
+
+test('status bits match the readings posted by ha-harvia-sauna users', () => {
+  for (const [code, doorOpen, remoteAllowed] of [
+    [4108, false, true], [137484, false, true], [399374, true, true], [393230, true, true],
+    [0x80004, false, false], [0x0c, false, true], [528644, false, false],
+  ] as const) {
+    assert.deepEqual([decodeStatus(code)?.doorOpen, decodeStatus(String(code))?.remoteAllowed], [doorOpen, remoteAllowed], String(code));
+  }
+  assert.equal(decodeStatus(203052)?.targetReached, true);
+  assert.equal(decodeStatus(undefined), undefined);
+  assert.equal(decodeStatus('junk'), undefined);
+  assert.equal(toBool(null), undefined);
+});
+
+test('nothing is shown before the first state, and an unreadable one is not "off"', async () => {
+  const { sauna } = await setup({ active: 1 });
+  sauna.applyState({ active: null });
+  sauna.applyState({ active: 'garbage' });
+  assert.equal(sauna.isOn, true);
+
+  const fresh = new Sauna('x', new FakeCloud(), {
+    requireDoorClosed: true, requireRemoteStart: true, readyTemperature: undefined, staleAfterMs: 1000,
+  }, console, FAST);
+  assert.equal(fresh.reachable, false);
+});
+
+test('old state stops being shown', async () => {
+  const { sauna } = await setup({}, { staleAfterMs: 20 });
+  assert.equal(sauna.reachable, true);
+  await sleep(30);
+  assert.equal(sauna.reachable, false);
+});
+
+test('a start is sent once, after a fresh look at the state', async () => {
+  const { cloud, sauna } = await setup();
+  const readsBefore = cloud.reads;
+  await Promise.all([sauna.turnOn(), sauna.turnOn()]);
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+  assert.equal(cloud.reads, readsBefore + 1);
+  assert.equal(sauna.isOn, true);
+  await sleep(150);
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+  assert.equal(sauna.isOn, true);
+});
+
+test('a start is refused with the door open, remote use off, or no status', async () => {
+  for (const [statusCodes, reason] of [[14, /door is open/], [4, /remote use/], [undefined, /does not report/]] as const) {
+    const { cloud, sauna } = await setup({ statusCodes });
+    await assert.rejects(sauna.turnOn(), reason);
+    await assert.rejects(sauna.setToggle('steamEn', true), reason);
+    await assert.rejects(sauna.setToggle('dehumEn', true), reason);
+    assert.deepEqual(cloud.sent, []);
+    assert.equal(sauna.isOn, false);
+  }
+});
+
+test('the start check uses the current door state, not the last known one', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.reported.statusCodes = 14;
+  await assert.rejects(sauna.turnOn(), /door is open/);
+  cloud.reported.statusCodes = 12;
+  await sauna.turnOn();
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+});
+
+test('each start check can be switched off by itself', async () => {
+  const { cloud, sauna } = await setup({ statusCodes: 4 }, { requireRemoteStart: false });
+  await sauna.turnOn();
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+  const other = await setup({ statusCodes: 6 }, { requireRemoteStart: false });
+  await assert.rejects(other.sauna.turnOn(), /door is open/);
+});
+
+test('no start when the state cannot be read, also when the answer comes too late', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.onRead = () => {
+    throw new Error('offline');
+  };
+  await assert.rejects(sauna.turnOn(), /could not be checked/);
+  cloud.onRead = () => sleep(150);
+  await assert.rejects(sauna.turnOn(), /could not be checked/);
+  await sleep(200);
+  assert.deepEqual(cloud.sent, []);
+});
+
+test('a start that fails is followed by "off"', async () => {
+  const { cloud, sauna } = await setup();
+  // The command arrives but the answer gets lost.
+  cloud.onSend = (payload) => (payload.active === 1 ? sleep(120) : undefined);
+  await assert.rejects(sauna.turnOn(), /in time/);
+  assert.equal(sauna.isOn, false);
+  await sleep(300);
+  assert.equal(cloud.sent.at(-1)?.active, 0);
+  assert.equal(cloud.reported.active, 0);
+});
+
+test('a start the panel never confirms is cancelled', async () => {
+  const { cloud, sauna, logs } = await setup();
+  cloud.obeys = false;
+  await sauna.turnOn();
+  assert.equal(sauna.isOn, true);
+  await until(() => cloud.sent.length >= 2, 'the cancel');
+  assert.deepEqual(cloud.sent.slice(0, 2), [{ active: 1 }, { active: 0 }]);
+  assert.equal(sauna.isOn, false);
+  assert.ok(logs.some((line) => /did not confirm the start/.test(line)));
+});
+
+test('a confirmed start is left alone', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.obeys = false;
+  await sauna.turnOn();
+  sauna.applyState({ active: 0 }); // the old value repeated
+  assert.equal(sauna.isOn, true);
+  sauna.applyState({ active: 1 });
+  sauna.applyState({ active: 0 }); // switched off at the panel
+  assert.equal(sauna.isOn, false);
+  await sleep(150);
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+});
+
+test('off during a start wins', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.onRead = () => sleep(30);
+  const start = sauna.turnOn();
+  const refused = assert.rejects(start);
+  await sleep(5);
+  await sauna.turnOff();
+  await refused;
+  await sleep(120);
+  assert.ok(cloud.sent.every((command) => command.active === 0), JSON.stringify(cloud.sent));
+  assert.equal(sauna.isOn, false);
+});
+
+test('a rejected "off" fails, still shows on, and is sent again', async () => {
+  const { cloud, sauna } = await setup({ active: 1 });
+  let failures = 2;
+  cloud.onSend = () => {
+    if (failures-- > 0) throw new Error('rejected');
+  };
+  await assert.rejects(sauna.turnOff(), /rejected/);
+  assert.equal(sauna.isOn, true);
+  await until(() => cloud.reported.active === 0, 'the repeated off');
+  await until(() => !sauna.isOn, 'off to show');
+});
+
+test('an "off" that Harvia accepts but the sauna ignores shows as on again', async () => {
+  const { cloud, sauna, logs } = await setup({ active: 1 });
+  cloud.obeys = false;
+  await sauna.turnOff();
+  await until(() => sauna.isOn, 'on to show again');
+  await until(() => logs.some((line) => /MAY STILL BE ON/.test(line)), 'the final error');
+  assert.ok(cloud.sent.length >= 3);
+});
+
+test('starting at the panel soon after "off" is respected', async () => {
+  const { cloud, sauna } = await setup({ active: 1 });
+  await sauna.turnOff();
+  sauna.applyState({ active: 0 });
+  sauna.applyState({ active: 1 });
+  cloud.reported.active = 1;
+  await sleep(150);
+  assert.deepEqual(cloud.sent, [{ active: 0 }]);
+  assert.equal(sauna.isOn, true);
+});
+
+test('old telemetry cannot switch the sauna on or off', async () => {
+  const { sauna } = await setup();
+  sauna.applyTelemetry(frame({ heatOn: true, temperature: 80 }));
+  assert.equal(sauna.isOn, false);
+  sauna.applyState({ active: 1 });
+  sauna.applyTelemetry(frame({ heatOn: false }, Date.now() + 1));
+  assert.equal(sauna.isOn, true);
+});
+
+test('lasting heat with the state at off is re-read, then shown as on', async () => {
+  const { cloud, sauna } = await setup();
+  let at = Date.now();
+  sauna.applyTelemetry(frame({ heatOn: true }, at));
+  await sleep(50);
+  const reads = cloud.reads;
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  assert.equal(sauna.isOn, false);
+  await until(() => cloud.reads === reads + 1, 'the re-read');
+  await sleep(5);
+  sauna.applyTelemetry(frame({ heatOn: true }, at)); // the same frame proves nothing
+  assert.equal(sauna.isOn, false);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  assert.equal(sauna.isOn, true);
+  sauna.applyTelemetry(frame({ heatOn: false }, ++at));
+  assert.equal(sauna.isOn, false);
+});
+
+test('a push that arrives during a read is not overwritten by it', async () => {
+  const { cloud, sauna } = await setup({ active: 0 });
+  cloud.onRead = () => sleep(20);
+  const read = sauna.refresh();
+  sauna.applyState({ active: 1 });
+  await read;
+  assert.equal(sauna.isOn, true);
+});
+
+test('ready: at the target, held through a dip, reset by off', async () => {
+  const { sauna } = await setup({ active: 1 });
+  sauna.applyTelemetry(frame({ temperature: 79 }));
+  assert.equal(sauna.ready, false);
+  sauna.applyTelemetry(frame({ temperature: 80 }, Date.now() + 1));
+  assert.equal(sauna.ready, true);
+  sauna.applyTelemetry(frame({ temperature: 70 }, Date.now() + 2));
+  assert.equal(sauna.ready, true);
+  sauna.applyState({ active: 0 });
+  assert.equal(sauna.ready, false);
+});
+
+test('ready: ignores the last reading of an old session and honours a fixed temperature', async () => {
+  const { sauna } = await setup({ active: 1 }, { readyTemperature: 65 });
+  sauna.applyTelemetry(frame({ temperature: 85 }, Date.now() - 24 * 3600_000));
+  assert.equal(sauna.ready, false);
+  sauna.applyState({ statusCodes: 12 | 32 }); // target reached is not the fixed temperature
+  assert.equal(sauna.ready, false);
+  sauna.applyTelemetry(frame({ temperature: 66 }));
+  assert.equal(sauna.ready, true);
+});
+
+test('temperature, humidity and session limits', async () => {
+  const { cloud, sauna } = await setup({ targetTemp: 80, targetRh: 50 });
+  await sauna.setTargetTemperature(110);
+  await sauna.setTargetHumidity(90);
+  await sauna.setSessionMinutes(5);
+  await sauna.setSessionMinutes(170);
+  await sauna.setTargetTemperature(500);
+  assert.deepEqual(cloud.sent, [
+    { targetTemp: 110, targetRh: 30 }, { targetRh: 30 }, { onTime: 60 }, { onTime: 180 }, { targetTemp: 110 },
+  ]);
+  assert.equal(wholeDegrees(42.6, 43), 42);
+  assert.equal(wholeDegrees(43.33, 43), 44);
+  assert.equal(wholeDegrees(80, 80), 80);
+});
+
+test('a setting ignored by the sauna goes back to the real value', async () => {
+  const { cloud, sauna } = await setup();
+  cloud.obeys = false;
+  await sauna.setToggle('light', true);
+  sauna.applyState({ light: 0 });
+  assert.equal(sauna.toggle('light'), true);
+  await sleep(100);
+  assert.equal(sauna.toggle('light'), false);
+});
+
+test('hand-edited settings', () => {
+  const pollOf = (pollSeconds: unknown): number => parseSettings({ pollSeconds }).pollSeconds;
+  assert.deepEqual([0, 'abc', NaN, -5, '90', 1e9, undefined].map(pollOf), [30, 60, 60, 30, 90, 600, 60]);
+  assert.equal(parseSettings({ requireDoorClosed: 'false' }).requireDoorClosed, true);
+  assert.equal(parseSettings({}).features.powerSwitch, false);
+  assert.equal(parseSettings({}).features.steamer, false);
+  assert.equal(parseSettings({}).readyTemperature, undefined);
+  assert.equal(homeKitName("Troy's (big) Sauna!"), "Troy's big Sauna");
+  assert.equal(homeKitName('***'), 'Sauna');
+});

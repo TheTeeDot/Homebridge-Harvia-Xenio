@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+*.tgz
+*.log
+.DS_Store
+.env
+config.json

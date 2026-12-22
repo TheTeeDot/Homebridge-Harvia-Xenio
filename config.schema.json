@@ -1,0 +1,92 @@
+{
+  "pluginAlias": "HarviaXenio",
+  "pluginType": "platform",
+  "singular": true,
+  "strictValidation": false,
+  "headerDisplay": "Controls a Harvia Xenio WiFi sauna through the MyHarvia cloud. Use the same login as the MyHarvia app.",
+  "footerDisplay": "Unofficial plugin, not affiliated with Harvia. Follow the safety instructions of your heater.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": { "title": "Name", "type": "string", "default": "Harvia Xenio", "required": true },
+      "username": { "title": "MyHarvia email", "type": "string", "format": "email", "required": true },
+      "password": {
+        "title": "MyHarvia password",
+        "type": "string",
+        "required": true,
+        "description": "Homebridge stores this as plain text, so use a password that you use nowhere else."
+      },
+      "requireDoorClosed": {
+        "title": "Only start when the door is closed",
+        "type": "boolean",
+        "default": true,
+        "description": "Switch this off only if your panel reports the door wrongly."
+      },
+      "requireRemoteStart": {
+        "title": "Only start when remote use is switched on at the panel",
+        "type": "boolean",
+        "default": true,
+        "description": "Some panels may report this wrongly. Switch it off only if starting from the MyHarvia app works while this plugin says that remote use is off."
+      },
+      "readyTemperature": {
+        "title": "Ready at (°C)",
+        "type": "integer",
+        "minimum": 30,
+        "maximum": 110,
+        "description": "Leave empty to use the target temperature."
+      },
+      "pollSeconds": {
+        "title": "Seconds between checks",
+        "type": "integer",
+        "default": 60,
+        "minimum": 30,
+        "maximum": 600,
+        "description": "Changes normally arrive live. This is the safety net."
+      },
+      "temperatureSensor": { "title": "Temperature sensor", "type": "boolean", "default": true },
+      "doorSensor": { "title": "Door sensor", "type": "boolean", "default": true },
+      "readySensor": { "title": "Ready sensor", "type": "boolean", "default": true },
+      "sessionTimer": {
+        "title": "Session timer",
+        "type": "boolean",
+        "default": true,
+        "description": "Session length and time left. It can stop the sauna but not start it."
+      },
+      "light": { "title": "Light", "type": "boolean", "default": true },
+      "fan": { "title": "Fan", "type": "boolean", "default": false },
+      "steamer": { "title": "Steamer and target humidity", "type": "boolean", "default": false },
+      "humiditySensor": { "title": "Humidity sensor", "type": "boolean", "default": false },
+      "aroma": { "title": "Aroma", "type": "boolean", "default": false },
+      "dehumidifier": {
+        "title": "Dehumidifier",
+        "type": "boolean",
+        "default": false,
+        "description": "Caution: with this on, the panel can run the heater at a low temperature after a session to dry the room."
+      },
+      "autoLight": { "title": "Automatic light", "type": "boolean", "default": false },
+      "autoFan": { "title": "Automatic fan", "type": "boolean", "default": false },
+      "powerSwitch": {
+        "title": "Power switch",
+        "type": "boolean",
+        "default": false,
+        "description": "Caution: a plain switch can be turned on by scenes and by requests such as \"turn on all the switches\"."
+      }
+    }
+  },
+  "layout": [
+    "name",
+    "username",
+    { "key": "password", "type": "password" },
+    { "type": "fieldset", "title": "Safety", "items": ["requireDoorClosed", "requireRemoteStart"] },
+    {
+      "type": "fieldset",
+      "title": "Accessories",
+      "description": "The heater is always there. Switch on the extras that your sauna has.",
+      "items": [
+        "temperatureSensor", "doorSensor", "readySensor", "sessionTimer", "light", "fan", "steamer",
+        "humiditySensor", "aroma", "dehumidifier", "autoLight", "autoFan", "powerSwitch"
+      ]
+    },
+    { "type": "fieldset", "title": "Advanced", "expandable": true, "items": ["readyTemperature", "pollSeconds"] }
+  ]
+}
