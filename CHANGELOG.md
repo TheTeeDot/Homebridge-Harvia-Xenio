@@ -4,6 +4,14 @@ All notable changes to this plugin. Versions follow [Semantic Versioning](https:
 
 No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
 
+## 0.3.2 - 2026-12-22
+
+The plugin works exactly as in 0.3.1. Only the way new versions are published and the README's section about it changed.
+
+### Changed
+
+- New versions are now published to npm automatically from GitHub, together with their release notes.
+
 ## 0.3.1 - 2026-12-22
 
 ### Fixed
