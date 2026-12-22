@@ -462,3 +462,89 @@ test('drying is recognised again after a Homebridge restart', async () => {
   sauna.applyTelemetry(later({ heatOn: false })); // stopped at the panel
   assert.deepEqual([sauna.isOn, sauna.isDrying], [false, false]);
 });
+
+test('an "off" is not forgotten when a start is refused while it is still unconfirmed', async () => {
+  const { cloud, sauna, logs } = await setup({ active: 1 });
+  cloud.obeys = false;
+  await sauna.turnOff();
+  cloud.reported.statusCodes = 14;
+  await assert.rejects(sauna.turnOn(), /door is open/);
+  await until(() => sauna.isOn, 'on to show again');
+  await until(() => logs.some((line) => /MAY STILL BE ON/.test(line)), 'the final error');
+  assert.ok(cloud.sent.length >= 3 && cloud.sent.every((command) => command.active === 0), JSON.stringify(cloud.sent));
+});
+
+test('an "off" that could not be sent is still sent after a start is refused', async () => {
+  const { cloud, sauna } = await setup({ active: 1 });
+  cloud.onRead = cloud.onSend = () => {
+    throw new Error('offline');
+  };
+  await assert.rejects(sauna.turnOff(), /offline/);
+  await assert.rejects(sauna.turnOn(), /could not be checked/);
+  cloud.onRead = cloud.onSend = undefined;
+  await until(() => cloud.reported.active === 0, 'the repeated off');
+});
+
+test('starting again before "off" is confirmed sends a start and does not stay shown as off', async () => {
+  const { cloud, sauna } = await setup({ active: 1 });
+  cloud.obeys = false;
+  await sauna.turnOff();
+  await sauna.turnOn();
+  assert.equal(sauna.isOn, true);
+  await sleep(200);
+  assert.equal(sauna.isOn, true);
+  assert.deepEqual(cloud.sent, [{ active: 0 }, { active: 1 }]);
+});
+
+test('a state without door status does not reuse the old one for a start', async () => {
+  const { cloud, sauna } = await setup();
+  delete cloud.reported.statusCodes;
+  await assert.rejects(sauna.turnOn(), /does not report/);
+  assert.equal(sauna.doorOpen, undefined);
+  assert.deepEqual(cloud.sent, []);
+});
+
+test('a state without on or off neither allows a start nor confirms an "off"', async () => {
+  const { cloud, sauna, logs } = await setup();
+  delete cloud.reported.active;
+  cloud.obeys = false;
+  await assert.rejects(sauna.turnOn(), /could not be checked/);
+  await sauna.turnOff();
+  await until(() => logs.some((line) => /MAY STILL BE ON/.test(line)), 'the final error');
+});
+
+test('an older answer that comes in first does not hide the newer one', async () => {
+  const { cloud, sauna } = await setup();
+  // The poll was answered with the door still closed; the start check then reads that it is open.
+  const answers = [{ ...IDLE, wait: 20 }, { ...IDLE, statusCodes: 14, wait: 40 }];
+  cloud.getDeviceState = async () => {
+    const { wait, ...state } = answers.shift()!;
+    await sleep(wait);
+    return state;
+  };
+  const poll = sauna.refresh();
+  await assert.rejects(sauna.turnOn(), /door is open/);
+  await poll;
+  assert.deepEqual(cloud.sent, []);
+});
+
+test('a start check whose answer was overtaken by a push reads again', async () => {
+  const { cloud, sauna } = await setup();
+  let reads = 0;
+  cloud.onRead = async () => {
+    reads += 1;
+    if (reads === 1) {
+      cloud.reported.statusCodes = 14;
+      sauna.applyState({ light: 1 });
+    }
+  };
+  await assert.rejects(sauna.turnOn(), /door is open/);
+  assert.equal(reads, 2);
+});
+
+test('one frame dated in the future does not block the ones after it', async () => {
+  const { sauna } = await setup();
+  sauna.applyTelemetry(frame({ temperature: 20 }, Date.now() + 86_400_000));
+  sauna.applyTelemetry(frame({ temperature: 25 }));
+  assert.equal(sauna.temperature, 25);
+});

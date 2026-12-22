@@ -2,7 +2,7 @@
 
 Control a Harvia Xenio WiFi sauna from Apple Home, through the same cloud as the MyHarvia app.
 
-> **Status: 0.3.0, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
+> **Status: 0.3.1, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
 > cloud. Stay near the sauna for the first starts and stops, and check the panel each time.
 
 ## Before you start the heater remotely
@@ -17,7 +17,7 @@ this step for you.
 
 ## Install
 
-You need Homebridge 1.8 or later (2.x included), Node.js 22, 24 or 26, and a sauna that works in the MyHarvia app.
+You need Homebridge 1.8 or later (2.x included), Node.js 22.12 or later, 24 or 26 (Homebridge 2.6 needs at least 22.20), and a sauna that works in the MyHarvia app.
 Fenix panels (the "MyHarvia 2" app) are not supported.
 
 The plugin is not on npm yet. To install it from source on the Homebridge machine:
@@ -64,12 +64,13 @@ exposed.
 ## How it behaves
 
 **Starting.** Before every start the plugin reads the sauna's current state. It refuses to start if the door is open,
-remote use is off, or the state cannot be read. Home then shows an error and the Homebridge log gives the reason. If the
+remote use is off, or the state cannot be read or is incomplete. Home then shows an error and the Homebridge log gives the reason. If the
 panel does not confirm a start within a minute, or the start command fails, the plugin sends "off" so that the start
 cannot take effect later. The steamer and the dehumidifier go through the same check.
 
 **Stopping.** "Off" is sent (with one exception, see [Drying](#drying)). The plugin then checks that the sauna really is off, repeats the command if it is not,
-and logs an error if the sauna never confirms.
+and logs an error if the sauna never confirms. If you ask for a start meanwhile and it is refused, the "off" is still
+followed up.
 
 **What is shown.** If Harvia cannot be reached for about five minutes, the accessories show "No Response" instead of the last
 known state. If the state says off but the sauna keeps reporting heat, it is shown as on.
