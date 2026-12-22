@@ -1,0 +1,68 @@
+# Publishes to npm when a version tag such as v1.2.3 is pushed, then creates the
+# GitHub release. Both use the notes in CHANGELOG.md.
+#
+# npm trusts this file by its name and this repository, so there is no npm token
+# to store. The very first version has to be published by hand.
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency: publish
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets npm verify that this workflow is the publisher
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24 # trusted publishing needs npm 11.5.1 or later
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check the tag, the notes and npm
+        id: check
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+          node scripts/release-notes.mjs "$version"
+          status=$(curl -sS -o versions.json -w '%{http_code}' "https://registry.npmjs.org/$name")
+          if [ "$status" = 404 ]; then
+            echo "::error::$name is not on npm yet. Publish the first version by hand, then link this workflow."
+            exit 1
+          elif [ "$status" != 200 ]; then
+            echo "::error::npm answered with HTTP $status"
+            exit 1
+          fi
+          published=$(node -p "Object.hasOwn(JSON.parse(fs.readFileSync('versions.json')).versions, '$version')")
+          rm versions.json
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+      - run: npm ci --ignore-scripts
+        if: steps.check.outputs.published == 'false'
+      # Runs the tests and the build first, through "prepublishOnly".
+      - run: npm publish --access public
+        if: steps.check.outputs.published == 'false'
+
+  release:
+    needs: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

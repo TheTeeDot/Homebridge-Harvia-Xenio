@@ -7,13 +7,13 @@
   "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
-  "homepage": "https://github.com/TheTeeDot/homebridge-harvia-xenio#readme",
+  "homepage": "https://github.com/TheTeeDot/Homebridge-Harvia-Xenio#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TheTeeDot/homebridge-harvia-xenio.git"
+    "url": "git+https://github.com/TheTeeDot/Homebridge-Harvia-Xenio.git"
   },
   "bugs": {
-    "url": "https://github.com/TheTeeDot/homebridge-harvia-xenio/issues"
+    "url": "https://github.com/TheTeeDot/Homebridge-Harvia-Xenio/issues"
   },
   "keywords": [
     "homebridge-plugin",
@@ -29,6 +29,7 @@
   "files": [
     "dist",
     "config.schema.json",
+    "CHANGELOG.md",
     "NOTICE.md"
   ],
   "scripts": {
