@@ -45,7 +45,12 @@
       },
       "temperatureSensor": { "title": "Temperature sensor", "type": "boolean", "default": true },
       "doorSensor": { "title": "Door sensor", "type": "boolean", "default": true },
-      "readySensor": { "title": "Ready sensor", "type": "boolean", "default": true },
+      "readySensor": {
+        "title": "Ready sensor",
+        "type": "boolean",
+        "default": true,
+        "description": "A contact sensor: open means the sauna is ready, closed means it is not."
+      },
       "sessionTimer": {
         "title": "Session timer",
         "type": "boolean",
@@ -61,7 +66,7 @@
         "title": "Dehumidifier",
         "type": "boolean",
         "default": false,
-        "description": "Caution: with this on, the panel can run the heater at a low temperature after a session to dry the room."
+        "description": "Adds a control for the panel's drying setting. Caution: while that is on, every session is followed by 45 minutes with the heater at 40 °C (and the fan, if there is one). This cannot be stopped remotely, only at the panel."
       },
       "autoLight": { "title": "Automatic light", "type": "boolean", "default": false },
       "autoFan": { "title": "Automatic fan", "type": "boolean", "default": false },

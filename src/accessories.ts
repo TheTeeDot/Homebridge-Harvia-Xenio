@@ -58,7 +58,8 @@ export class SaunaAccessory {
         service.getCharacteristic(C.CurrentTemperature).setProps({ minValue: -50, maxValue: 150 });
         this.bind(service, C.TargetHeatingCoolingState, () => (sauna.isOn ? HEAT : OFF),
           (value) => (value === HEAT ? sauna.turnOn() : sauna.turnOff()), { validValues: [OFF, HEAT] });
-        this.bind(service, C.CurrentHeatingCoolingState, () => (sauna.isOn ? HEAT : OFF));
+        // While drying the mode is Off, but the heater is running and must not look cold.
+        this.bind(service, C.CurrentHeatingCoolingState, () => (sauna.isOn || sauna.isDrying ? HEAT : OFF));
         this.bind(service, C.CurrentTemperature, () => sauna.temperature);
         this.bind(service, C.TargetTemperature, () => {
           const target = sauna.number('targetTemp');
@@ -84,9 +85,16 @@ export class SaunaAccessory {
           return sauna.doorOpen ? C.ContactSensorState.CONTACT_NOT_DETECTED : C.ContactSensorState.CONTACT_DETECTED;
         });
         break;
-      case 'readySensor':
-        this.bind(this.service(S.OccupancySensor), C.OccupancyDetected, () => (sauna.ready ? 1 : 0));
+      case 'readySensor': {
+        // Version 0.1.0 used an occupancy sensor; remove it from a cached accessory.
+        const old = this.accessory.getService(S.OccupancySensor);
+        if (old) this.accessory.removeService(old);
+        // Open means ready, so that Home's "opened" notification is the one that matters.
+        const { CONTACT_DETECTED, CONTACT_NOT_DETECTED } = C.ContactSensorState;
+        this.bind(this.service(S.ContactSensor), C.ContactSensorState,
+          () => (sauna.ready ? CONTACT_NOT_DETECTED : CONTACT_DETECTED));
         break;
+      }
       case 'sessionTimer':
         this.buildSessionTimer();
         break;
@@ -103,7 +111,7 @@ export class SaunaAccessory {
         this.bindToggle(this.service(S.Switch), C.On, 'aromaEn');
         break;
       case 'dehumidifier':
-        this.bindToggle(this.service(S.Switch), C.On, 'dehumEn');
+        this.buildDehumidifier();
         break;
       case 'autoLight':
         this.bindToggle(this.service(S.Switch), C.On, 'autoLight');
@@ -148,6 +156,26 @@ export class SaunaAccessory {
       const target = sauna.number('targetRh');
       return target === undefined ? undefined : Math.min(100, Math.max(0, target));
     }, (value) => sauna.setTargetHumidity(Number(value)));
+  }
+
+  /** Active is the panel's setting; the current state tells whether it is drying right now. */
+  private buildDehumidifier(): void {
+    const { Service: S, Characteristic: C } = this.api.hap;
+    const { sauna } = this;
+    // Version 0.1.0 used a switch; remove it from a cached accessory.
+    const old = this.accessory.getService(S.Switch);
+    if (old) this.accessory.removeService(old);
+    const service = this.service(S.HumidifierDehumidifier);
+    const { DEHUMIDIFIER } = C.TargetHumidifierDehumidifierState;
+    const { INACTIVE, IDLE, DEHUMIDIFYING } = C.CurrentHumidifierDehumidifierState;
+    this.bindToggle(service, C.Active, 'dehumEn');
+    this.bind(service, C.TargetHumidifierDehumidifierState, () => DEHUMIDIFIER, async () => undefined,
+      { validValues: [DEHUMIDIFIER] });
+    this.bind(service, C.CurrentHumidifierDehumidifierState, () => {
+      if (sauna.isDrying) return DEHUMIDIFYING;
+      return sauna.toggle('dehumEn') ? IDLE : INACTIVE;
+    });
+    this.bind(service, C.CurrentRelativeHumidity, () => this.humidity());
   }
 
   private humidity(): number | undefined {

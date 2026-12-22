@@ -17,6 +17,14 @@ const HEATING_TOGGLES: ReadonlySet<ToggleKey> = new Set(['steamEn', 'dehumEn']);
 
 /** The MyHarvia app keeps temperature + humidity at or below this; the cloud does not. */
 const COMBI_LIMIT = 140;
+
+/**
+ * With the dehumidifier setting on, the panel follows every session with a
+ * drying interval: 45 minutes with the heater at 40 °C. The Harvia manual says
+ * that it cannot be stopped remotely. A cabin that warms up past this is not drying.
+ */
+const DRYING_MAX_TEMP = 50;
+const DRYING_MAX_RISE = 5;
 export const MAX_SESSION_MINUTES = 12 * 60;
 
 export interface SaunaOptions {
@@ -37,6 +45,8 @@ export const TIMINGS = {
   offChecks: [10_000, 15_000, 30_000, 60_000, 120_000, 300_000],
   heatMismatch: 60_000,
   telemetryStale: 10 * 60_000,
+  /** The interval takes 45 minutes; allow for late reports. */
+  dryingMax: 55 * 60_000,
 };
 export type Timings = typeof TIMINGS;
 
@@ -77,6 +87,9 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private frame: { data: JsonObject; receivedAt: number; timestamp: number | undefined } | undefined;
   private mismatchRechecked = false;
   private heatingDespiteOff = false;
+  private lowestSinceOff: number | undefined;
+  /** A start was sent that neither the panel nor a later "off" has settled. */
+  private startUnsettled = false;
   private readyLatched = false;
 
   private readonly timers = new Set<NodeJS.Timeout>();
@@ -100,7 +113,16 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   }
 
   get isOn(): boolean {
-    return this.expectedActive ?? (this.active === true || this.isHeatingDespiteOff);
+    return this.expectedActive ?? (this.active === true || (this.isHeatingDespiteOff && !this.isDrying));
+  }
+
+  /** The heater runs for the panel's drying interval, not for a session. */
+  get isDrying(): boolean {
+    if (this.expectedActive !== undefined || this.active !== false || !this.isHeatingDespiteOff) return false;
+    if (this.toggle('dehumEn') !== true || Date.now() - this.offSince > this.timings.dryingMax) return false;
+    const temperature = toNumber(this.frame?.data.temperature);
+    return temperature === undefined || this.lowestSinceOff === undefined
+      || temperature <= DRYING_MAX_TEMP || temperature <= this.lowestSinceOff + DRYING_MAX_RISE;
   }
 
   get doorOpen(): boolean | undefined {
@@ -178,9 +200,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (active) {
         this.heatingDespiteOff = false;
         this.mismatchRechecked = false;
+        this.startUnsettled = false;
       } else if (this.active !== false) {
         if (this.active === true) this.offConfirmed = true;
         this.offSince = Date.now();
+        this.lowestSinceOff = undefined;
       }
       this.active = active;
       if (this.expectedActive === active) this.expectedActive = undefined;
@@ -200,6 +224,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     if (last !== undefined && timestamp !== undefined && timestamp <= last) return;
     const isLive = this.frame !== undefined;
     this.frame = { data: { ...this.frame?.data, ...data }, receivedAt: Date.now(), timestamp: timestamp ?? last };
+    const temperature = toNumber(data.temperature);
+    if (temperature !== undefined) this.lowestSinceOff = Math.min(temperature, this.lowestSinceOff ?? temperature);
     if (isLive) this.compareHeatWithState(toBool(data.heatOn));
     this.changed();
   }
@@ -225,7 +251,12 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       );
     } else if (!this.heatingDespiteOff) {
       this.heatingDespiteOff = true;
-      this.log.warn('Harvia says the sauna is off, but it keeps reporting heat. Showing it as on.');
+      if (this.isDrying) {
+        this.log.info('The session is over and the sauna is drying: the heater runs at about 40 °C for up to 45 minutes. '
+          + 'Only the panel can stop this.');
+      } else {
+        this.log.warn('Harvia says the sauna is off, but it keeps reporting heat. Showing it as on.');
+      }
     }
   }
 
@@ -283,6 +314,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       this.changed();
       return;
     }
+    this.startUnsettled = true;
     try {
       await this.send({ active: 1 }, signal);
       signal.throwIfAborted();
@@ -338,6 +370,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       await starting.promise.catch(() => undefined);
       if (seq !== this.powerSeq) return;
     }
+    if (await this.isOffAlready()) {
+      this.changed();
+      return;
+    }
+    if (seq !== this.powerSeq) return;
     this.expectedActive = undefined;
     this.offConfirmed = false;
     this.heatingDespiteOff = false;
@@ -353,6 +390,28 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (seq === this.powerSeq) this.ensureOff(seq, sent);
       this.changed();
     }
+  }
+
+  /**
+   * With the dehumidifier setting on, switching off starts the drying interval.
+   * An "off" for a sauna that is off already (from a "good night" scene, say)
+   * might do the same, so do not send it. In any doubt this returns false.
+   */
+  private async isOffAlready(): Promise<boolean> {
+    const mayDry = (): boolean => this.toggle('dehumEn') !== false;
+    const looksOff = (): boolean => this.active === false && !this.isOn && !this.startUnsettled;
+    if (!mayDry() || !looksOff()) return false;
+    const signal = AbortSignal.timeout(this.timings.commandDeadline / 4);
+    try {
+      await abortable(this.refresh(signal), signal);
+    } catch {
+      return false;
+    }
+    if (!mayDry() || !looksOff()) return false;
+    this.log.info(this.isDrying
+      ? 'The sauna is drying. Harvia does not let this be stopped remotely; press the heater button on the panel.'
+      : 'The sauna is off already.');
+    return true;
   }
 
   private ensureOff(seq: number, sent: boolean, minimumChecks = 1): void {
@@ -388,13 +447,20 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (sent && this.offConfirmed && this.active) return;
       if (sent && checked && this.active === false) {
         offReports += 1;
-        if (offReports >= minimumChecks) return;
+        if (offReports >= minimumChecks) {
+          this.startUnsettled = false;
+          return;
+        }
         continue;
       }
       this.log.warn('The sauna has not confirmed "off"; sending it again.');
       await sendOff();
     }
-    if (isCurrent()) this.log.error('THE SAUNA MAY STILL BE ON. It did not confirm "off". Switch it off at the panel.');
+    if (!isCurrent()) return;
+    const drying = this.toggle('dehumEn')
+      ? ' It may only be drying (dehumidifier setting), but this could not be told apart from a session.'
+      : '';
+    this.log.error(`THE SAUNA MAY STILL BE ON. It did not confirm "off". Check it at the panel.${drying}`);
   }
 
   /**

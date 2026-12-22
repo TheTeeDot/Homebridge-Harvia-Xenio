@@ -2,7 +2,7 @@
 
 Control a Harvia Xenio WiFi sauna from Apple Home, through the same cloud as the MyHarvia app.
 
-> **Status: 0.1.0, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
+> **Status: 0.2.0, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
 > cloud. Stay near the sauna for the first starts and stops, and check the panel each time.
 
 ## Before you start the heater remotely
@@ -45,19 +45,20 @@ Each feature is an accessory of its own. "Sauna" stands for the name set in the 
 | Sauna Heater | Thermostat | always on | Heat or Off, target temperature (40 to 110 °C), current temperature |
 | Sauna Temperature | Temperature sensor | on | Cabin temperature, for automations |
 | Sauna Door | Contact sensor | on | Open or closed |
-| Sauna Ready | Occupancy sensor | on | "Occupied" once the target (or your own "ready" temperature) is reached, until the sauna goes off |
+| Sauna Ready | Contact sensor | on | **Open = ready, closed = not ready.** Opens once the target (or your own "ready" temperature) is reached, and closes when the sauna goes off |
 | Sauna Session Timer | Valve | on | Session length in whole hours, and time left. It can stop the sauna but not start it |
 | Sauna Light | Light | on | Cabin light |
 | Sauna Fan | Fan | off | Fan on or off |
 | Sauna Steamer | Humidifier | off | Steamer on or off, target humidity, current humidity |
 | Sauna Humidity | Humidity sensor | off | Cabin humidity |
 | Sauna Aroma | Switch | off | Aroma pump on or off |
-| Sauna Dehumidifier | Switch | off | The panel's drying programme. **It can run the heater at a low temperature after a session** |
+| Sauna Dehumidifier | Dehumidifier | off | Turns the panel's drying setting on or off, and shows when the sauna is drying. **This runs the heater after a session**, see [Drying](#drying) |
 | Sauna Auto Light | Switch | off | The panel's automatic light setting |
 | Sauna Auto Fan | Switch | off | The panel's automatic fan setting |
 | Sauna Power | Switch | off | Heater on or off as a plain switch. Scenes and broad Siri requests can turn it on |
 
-Switch the optional ones on in the settings if your sauna has the equipment. The schedule stored on the panel is not
+Every accessory except the heater has its own on/off setting, under **Accessories** in the plugin settings or in
+`config.json`. Restart Homebridge after a change; an accessory that is switched off is removed from Home. The schedule stored on the panel is not
 exposed.
 
 ## How it behaves
@@ -67,7 +68,7 @@ remote use is off, or the state cannot be read. Home then shows an error and the
 panel does not confirm a start within a minute, or the start command fails, the plugin sends "off" so that the start
 cannot take effect later. The steamer and the dehumidifier go through the same check.
 
-**Stopping.** "Off" is always sent. The plugin then checks that the sauna really is off, repeats the command if it is not,
+**Stopping.** "Off" is sent (with one exception, see [Drying](#drying)). The plugin then checks that the sauna really is off, repeats the command if it is not,
 and logs an error if the sauna never confirms.
 
 **What is shown.** If Harvia cannot be reached for about five minutes, the accessories show "No Response" instead of the last
@@ -77,6 +78,22 @@ known state. If the state says off but the sauna keeps reporting heat, it is sho
 temperature can therefore lower the target humidity.
 
 **After a restart.** The plugin never sends a command by itself when it starts.
+
+### Drying
+
+With the dehumidifier setting on, the panel dries the cabin after every session, whether you switch the sauna off or its
+time runs out. According to
+[Harvia's manual](https://cdn.shopify.com/s/files/1/0542/4037/9061/files/Harvia-CX004WIFI-IOM.pdf) for the CX004WIFI, the
+heater is then on at 40 °C for 45 minutes, together with the fan if one is connected. This **cannot be stopped remotely**,
+only with the button on the panel.
+
+While the sauna dries, the Heater accessory is set to Off but reports that it is heating, and the Dehumidifier accessory
+reports that it is dehumidifying. Because an "off" might start the drying, it is not sent to a sauna that is off already.
+
+How the Harvia cloud reports drying is not known, so this part is an educated guess. If the cloud reports it like a normal
+session, the sauna is shown as on and the log says that it may still be on: check the panel.
+
+Turning off the accessory in the plugin settings only hides it. It does not change the setting on the panel.
 
 ## Settings
 

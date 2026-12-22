@@ -308,3 +308,72 @@ test('hand-edited settings', () => {
   assert.equal(homeKitName("Troy's (big) Sauna!"), "Troy's big Sauna");
   assert.equal(homeKitName('***'), 'Sauna');
 });
+
+/** Let telemetry report heat for long enough after the state went to off. */
+async function keepHeating(sauna: Sauna, temperature: number): Promise<void> {
+  let at = Date.now();
+  sauna.applyTelemetry(frame({ heatOn: true, temperature }, at));
+  await sleep(50);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(10);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+}
+
+test('drying after a session is not a session, not a failed off, and not cold', async () => {
+  const { cloud, sauna, logs } = await setup({ active: 1, dehumEn: 1 });
+  await sauna.turnOff();
+  sauna.applyState({ active: 0 });
+  await keepHeating(sauna, 70);
+  assert.deepEqual([sauna.isOn, sauna.isDrying, sauna.ready], [false, true, false]);
+  assert.ok(logs.some((line) => /is drying/.test(line)));
+  assert.ok(!logs.some((line) => /not confirmed|MAY STILL/.test(line)));
+  await sauna.turnOff(); // cannot stop it, so nothing is sent
+  assert.deepEqual(cloud.sent, [{ active: 0 }]);
+  sauna.applyTelemetry(frame({ heatOn: false }, Date.now() + 10));
+  assert.equal(sauna.isDrying, false);
+});
+
+test('heat that does not look like drying is still shown as on', async () => {
+  const warming = await setup({ dehumEn: 1 });
+  await keepHeating(warming.sauna, 45);
+  assert.equal(warming.sauna.isDrying, true);
+  warming.sauna.applyTelemetry(frame({ heatOn: true, temperature: 58 }, Date.now() + 10));
+  assert.deepEqual([warming.sauna.isOn, warming.sauna.isDrying], [true, false]);
+
+  const noDrying = await setup({ dehumEn: 0 });
+  await keepHeating(noDrying.sauna, 45);
+  assert.deepEqual([noDrying.sauna.isOn, noDrying.sauna.isDrying], [true, false]);
+});
+
+test('a failed "off" is still caught with the dehumidifier setting on', async () => {
+  const { cloud, sauna, logs } = await setup({ active: 1, dehumEn: 1 });
+  cloud.obeys = false;
+  await sauna.turnOff();
+  await until(() => logs.some((line) => /MAY STILL BE ON.*drying/.test(line)), 'the error');
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  assert.ok(cloud.sent.length >= 3);
+});
+
+test('"off" for a sauna that is off is skipped only when it could start drying', async () => {
+  const drying = await setup({ dehumEn: 1 });
+  await drying.sauna.turnOff();
+  assert.deepEqual(drying.cloud.sent, []);
+  drying.cloud.reported.active = 1; // a lost push: the fresh read finds it on
+  await drying.sauna.turnOff();
+  assert.deepEqual(drying.cloud.sent, [{ active: 0 }]);
+
+  const unreadable = await setup({ dehumEn: 1 });
+  unreadable.cloud.onRead = () => sleep(150);
+  await unreadable.sauna.turnOff();
+  assert.deepEqual(unreadable.cloud.sent, [{ active: 0 }]);
+
+  const pending = await setup({ dehumEn: 1 });
+  pending.cloud.obeys = false;
+  await pending.sauna.turnOn();
+  await pending.sauna.turnOff();
+  assert.deepEqual(pending.cloud.sent, [{ active: 1 }, { active: 0 }]);
+
+  const plain = await setup({ dehumEn: 0 });
+  await plain.sauna.turnOff();
+  assert.deepEqual(plain.cloud.sent, [{ active: 0 }]);
+});

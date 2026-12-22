@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -89,7 +90,7 @@ test('every accessory reads and writes the right cloud field', async () => {
     ['steamer', 'HumidifierDehumidifier', 'Active', 1, { steamEn: 1 }],
     ['steamer', 'HumidifierDehumidifier', 'RelativeHumidityHumidifierThreshold', 25, { targetRh: 25 }],
     ['aroma', 'Switch', 'On', true, { aromaEn: 1 }],
-    ['dehumidifier', 'Switch', 'On', true, { dehumEn: 1 }],
+    ['dehumidifier', 'HumidifierDehumidifier', 'Active', 1, { dehumEn: 1 }],
     ['autoLight', 'Switch', 'On', true, { autoLight: 1 }],
     ['autoFan', 'Switch', 'On', true, { autoFan: 1 }],
     ['sessionTimer', 'Valve', 'SetDuration', 7200, { onTime: 120 }],
@@ -106,10 +107,11 @@ test('every accessory reads and writes the right cloud field', async () => {
 test('live updates reach HomeKit', async () => {
   launch(everything);
   await until(() => harvia.sockets.length === 4, 'the live feeds');
+  assert.equal(await get('readySensor', 'ContactSensor', 'ContactSensorState'), 0, 'closed until ready');
   harvia.pushState({ active: 1, statusCodes: 14 });
   harvia.pushTelemetry({ temperature: 82, heatOn: true, remainingTime: 90, humidity: 12 });
   const value = (kind: string, service: string, name: string) => characteristic(kind, service, name).value;
-  await until(() => value('readySensor', 'OccupancySensor', 'OccupancyDetected') === 1, 'ready');
+  await until(() => value('readySensor', 'ContactSensor', 'ContactSensorState') === 1, 'ready to show as open');
   assert.equal(value('thermostat', 'Thermostat', 'CurrentHeatingCoolingState'), 1);
   assert.equal(value('thermostat', 'Thermostat', 'CurrentTemperature'), 82);
   assert.equal(value('doorSensor', 'ContactSensor', 'ContactSensorState'), 1);
@@ -163,6 +165,39 @@ test('after a restart without Harvia, cached accessories give no response, then 
   await until(() => logs.some((line) => /Connected to Harvia again/.test(line)), 'the recovery');
   assert.equal(await get('thermostat', 'Thermostat', 'TargetHeatingCoolingState'), 0);
   assert.ok(!logs.some((line) => /secret-|user@example/.test(line)), 'no login details in the log');
+});
+
+test('each optional accessory follows its own setting', async () => {
+  const schema = JSON.parse(readFileSync('config.schema.json', 'utf8'));
+  const fieldset = schema.layout.find((item: { title?: string }) => item.title === 'Accessories');
+  assert.deepEqual([...fieldset.items].sort(), Object.keys(FEATURE_DEFAULTS).sort(), 'all are on the settings screen');
+  for (const [key, value] of Object.entries(FEATURE_DEFAULTS)) {
+    assert.equal(schema.schema.properties[key].default, value, key);
+  }
+  for (const key of Object.keys(FEATURE_DEFAULTS)) {
+    begin();
+    harvia.sockets = [];
+    launch({ ...everything, [key]: false });
+    await until(() => harvia.sockets.length === 4, 'the live feeds');
+    assert.deepEqual(Object.keys(everything).filter((kind) => !accessories.has(kind)), [key]);
+    api.signalShutdown();
+  }
+});
+
+test('the ready sensor of version 0.1.0 is converted', async () => {
+  launch();
+  await until(() => harvia.sockets.length === 4, 'the live feeds');
+  const cached = [...accessories.values()];
+  const ready = accessories.get('readySensor')!;
+  api.signalShutdown();
+  ready.removeService(ready.getService(api.hap.Service.ContactSensor)!);
+  ready.addService(new api.hap.Service.OccupancySensor('Sauna Ready'));
+  begin();
+  harvia.sockets = [];
+  launch({}, cached);
+  await until(() => harvia.sockets.length === 4, 'the live feeds');
+  assert.equal(ready.getService(api.hap.Service.OccupancySensor), undefined);
+  assert.equal(await get('readySensor', 'ContactSensor', 'ContactSensorState'), 0);
 });
 
 async function untilTicks(check: () => boolean): Promise<void> {
