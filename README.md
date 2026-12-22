@@ -135,12 +135,9 @@ No Harvia account is used.
 
 ### Releasing
 
-1. Raise the version with `npm version <version> --no-git-tag-version` and add its notes to [CHANGELOG.md](CHANGELOG.md).
-2. Once that is on `main`, push a tag with the same version, such as `v1.2.3`. Creating a release with that new tag on
-   the GitHub website does the same; leave its notes empty.
-
-The [publish workflow](.github/workflows/publish.yml) then tests, publishes to npm and creates the GitHub release with the
-same notes.
+Raise the version with `npm version <version> --no-git-tag-version` and add its notes to [CHANGELOG.md](CHANGELOG.md).
+**Merging that to `main` publishes it:** the [publish workflow](.github/workflows/publish.yml) runs the tests, publishes to
+npm, and creates the tag and the GitHub release with the same notes. Changes that keep the version publish nothing.
 
 ## Credits and licence
 
