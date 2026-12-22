@@ -12,6 +12,8 @@ const RENEW_AFTER_MS = 5 * 60_000;
 const DEFAULT_KEEPALIVE_TIMEOUT_MS = 5 * 60_000;
 const HANDSHAKE_TIMEOUT_MS = 30_000;
 const MAX_BACKOFF_MS = 60_000;
+/** Real updates are a few kilobytes; the library would accept 100 MB. */
+const MAX_MESSAGE_BYTES = 1024 * 1024;
 const REFUSED_LOGIN_BACKOFF_MS = 15 * 60_000;
 
 const SUBSCRIPTIONS = {
@@ -60,7 +62,9 @@ export class RealtimeFeed {
   }
 
   private open(url: string, host: string, token: string, receiver: string): void {
-    const socket = new WebSocket(url, 'graphql-ws', { handshakeTimeout: HANDSHAKE_TIMEOUT_MS });
+    const socket = new WebSocket(url, 'graphql-ws', {
+      handshakeTimeout: HANDSHAKE_TIMEOUT_MS, maxPayload: MAX_MESSAGE_BYTES,
+    });
     this.socket = socket;
     const id = randomUUID();
     const openedAt = Date.now();

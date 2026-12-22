@@ -4,6 +4,27 @@ All notable changes to this plugin. Versions follow [Semantic Versioning](https:
 
 No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
 
+## 0.3.1 - 2026-12-22
+
+### Fixed
+
+- Pressing Heat while an "off" was not confirmed yet could stop the plugin from following up that "off", so the heater
+  could stay on without a warning. A refused start now leaves the "off" in place.
+- Pressing Heat again before "off" was confirmed could leave Home showing off, without sending a start. It now sends one,
+  after the usual check.
+- A start is refused when Harvia's current answer lacks the door and remote-use status, instead of using the last known one.
+- An answer from Harvia without an on/off value no longer allows a start or confirms an "off".
+- When two reads overlap, an older answer no longer hides a newer one.
+- One measurement dated in the future no longer blocks the ones after it.
+
+### Changed
+
+- Live messages from Harvia are limited to 1 MB.
+
+### Good to know
+
+- Works with Homebridge 2.6, which needs Node.js 22.20 or later, 24 or 26.
+
 ## 0.3.0 - 2026-12-22
 
 The first version on npm.

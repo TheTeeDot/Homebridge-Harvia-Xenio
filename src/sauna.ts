@@ -26,6 +26,7 @@ const COMBI_LIMIT = 140;
 const DRYING_MAX_TEMP = 50;
 const DRYING_MAX_RISE = 5;
 export const MAX_SESSION_MINUTES = 12 * 60;
+const MAX_CLOCK_ERROR_MS = 5 * 60_000;
 
 export interface SaunaOptions {
   requireDoorClosed: boolean;
@@ -74,7 +75,9 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private statusCodes: unknown;
   private readonly settings = new Map<SettingKey, boolean | number>();
   private readonly overrides = new Map<SettingKey, { value: boolean | number; until: number }>();
-  private stateSeq = 0;
+  private pushSeq = 0;
+  private readSeq = 0;
+  private lastReadUsed = 0;
   private lastStateAt = 0;
 
   private expectedActive: boolean | undefined;
@@ -82,6 +85,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private starting: { promise: Promise<void>; abort: AbortController } | undefined;
   private offSince = Date.now();
   private onSince: number | undefined;
+  /** An "off" is being sent or checked. Only a start that is really sent may end that. */
+  private offPending = false;
   /** Whether the state went from "on" to "off" since the last off command. */
   private offConfirmed = false;
 
@@ -178,16 +183,39 @@ export class Sauna extends EventEmitter<{ change: [] }> {
 
   // ── What the cloud reports ───────────────────────────────────────────
 
-  async refresh(signal?: AbortSignal): Promise<void> {
-    const seq = this.stateSeq;
+  /** Resolves to false when the answer was not used because a push arrived meanwhile. */
+  async refresh(signal?: AbortSignal): Promise<boolean> {
+    const pushes = this.pushSeq;
+    const read = ++this.readSeq;
     const state = await this.cloud.getDeviceState(this.id, signal);
-    // A push that arrived meanwhile is newer than this answer.
-    if (seq === this.stateSeq) this.applyState(state);
+    if (toBool(state.active) === undefined) throw new Error('Harvia did not say whether the sauna is on or off');
+    // A push that arrived meanwhile is newer than this answer, but may hold only some fields.
+    if (pushes !== this.pushSeq) return false;
+    // Answers can overtake each other. One that was asked for later is at least as new.
+    if (read < this.lastReadUsed) return true;
+    this.lastReadUsed = read;
+    // This is the whole state, so a missing door status is unknown, not unchanged.
+    if (!decodeStatus(state.statusCodes)) this.status = undefined;
+    this.apply(state);
+    return true;
   }
 
-  /** Apply a reported state, which may hold only some of the fields. */
+  /** Read the state for a decision about the heater: only an answer that was used will do. */
+  private async readNow(signal?: AbortSignal): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      signal?.throwIfAborted();
+      if (await this.refresh(signal)) return;
+    }
+    throw new Error('the state keeps changing');
+  }
+
+  /** Apply a pushed state, which may hold only some of the fields. */
   applyState(state: JsonObject): void {
-    this.stateSeq += 1;
+    this.pushSeq += 1;
+    this.apply(state);
+  }
+
+  private apply(state: JsonObject): void {
     if (typeof state.displayName === 'string' && state.displayName.trim() !== '') this.name = state.displayName.trim();
 
     for (const key of TOGGLES) this.applySetting(key, toBool(state[key]));
@@ -229,7 +257,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   applyTelemetry({ data, timestamp }: Telemetry): void {
     const last = this.frame?.timestamp;
     // The poll often returns a frame that a push already delivered.
-    if (last !== undefined && timestamp !== undefined && timestamp <= last) return;
+    if (last !== undefined && timestamp !== undefined) {
+      // One frame dated in the future must not block all that follow.
+      const lastIsWrong = toMs(last) > Date.now() + MAX_CLOCK_ERROR_MS;
+      if (timestamp === last || (timestamp < last && !lastIsWrong)) return;
+    }
     const isLive = this.frame !== undefined;
     this.frame = { data: { ...this.frame?.data, ...data }, receivedAt: Date.now(), timestamp: timestamp ?? last };
     const temperature = toNumber(data.temperature);
@@ -253,8 +285,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     if (Date.now() - this.offSince < this.timings.heatMismatch) return;
     if (!this.mismatchRechecked) {
       this.refresh().then(
-        () => {
-          this.mismatchRechecked = true;
+        (used) => {
+          this.mismatchRechecked = used;
         },
         (error: unknown) => this.log.debug(`Could not re-read the sauna state: ${errorText(error)}`),
       );
@@ -324,8 +356,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private frameIsRecent(): boolean {
     if (!this.frame) return false;
     const { timestamp, receivedAt } = this.frame;
-    // Harvia sends milliseconds; accept seconds as well.
-    const sentAt = timestamp === undefined ? receivedAt : timestamp < 1e11 ? timestamp * 1000 : timestamp;
+    const sentAt = timestamp === undefined ? receivedAt : toMs(timestamp);
     return Date.now() - Math.min(sentAt, receivedAt) < this.timings.telemetryStale;
   }
 
@@ -343,10 +374,14 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   }
 
   private async start(abort: AbortController): Promise<void> {
-    const seq = ++this.powerSeq;
     const signal = this.deadline(abort);
     await this.checkStartAllowed(signal);
-    if (this.active) {
+    signal.throwIfAborted(); // an "off" that came in meanwhile wins
+    // Only now take over from an "off" that is still being checked: a refused start must not end that.
+    const seq = ++this.powerSeq;
+    const offWasPending = this.offPending;
+    this.offPending = false;
+    if (this.active && !offWasPending) {
       this.log.info('The sauna is already on.');
       this.changed();
       return;
@@ -376,7 +411,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (!(await this.wait(delay)) || seq !== this.powerSeq || this.expectedActive === undefined) return;
       delay = this.timings.startRecheck;
       try {
-        await this.refresh();
+        await this.readNow();
         break;
       } catch (error) {
         this.log.debug(`Could not check the start: ${errorText(error)}`);
@@ -395,6 +430,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   /** The failed start may arrive after this "off", so one look at the state is not enough. */
   private cancelStart(): void {
     this.offConfirmed = false;
+    this.offPending = true;
     this.ensureOff(++this.powerSeq, false, 2);
   }
 
@@ -408,10 +444,12 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (seq !== this.powerSeq) return;
     }
     if (await this.isOffAlready()) {
+      if (seq === this.powerSeq) this.offPending = false;
       this.changed();
       return;
     }
     if (seq !== this.powerSeq) return;
+    this.offPending = true;
     this.expectedActive = undefined;
     this.offConfirmed = false;
     this.heatingDespiteOff = false;
@@ -442,7 +480,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     if (!mayDry() || !looksOff()) return false;
     const signal = AbortSignal.timeout(this.timings.commandDeadline / 4);
     try {
-      await abortable(this.refresh(signal), signal);
+      await abortable(this.readNow(signal), signal);
     } catch {
       return false;
     }
@@ -454,7 +492,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   }
 
   private ensureOff(seq: number, sent: boolean, minimumChecks = 1): void {
-    void this.offLoop(seq, sent, minimumChecks).catch((error: unknown) => this.log.error(errorText(error)));
+    void this.offLoop(seq, sent, minimumChecks)
+      .catch((error: unknown) => this.log.error(errorText(error)))
+      .finally(() => {
+        if (seq === this.powerSeq) this.offPending = false;
+      });
   }
 
   private async offLoop(seq: number, sent: boolean, minimumChecks: number): Promise<void> {
@@ -473,7 +515,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
       if (!(await this.wait(delay)) || !isCurrent()) return;
       let checked = false;
       try {
-        await this.refresh();
+        await this.readNow();
         checked = true;
       } catch (error) {
         this.log.debug(`Could not check that the sauna is off: ${errorText(error)}`);
@@ -508,11 +550,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
    */
   private async checkStartAllowed(signal: AbortSignal): Promise<void> {
     try {
-      await abortable(this.refresh(signal), signal);
+      await abortable(this.readNow(signal), signal);
     } catch (error) {
       throw new CommandRefused(`Not started: the sauna's state could not be checked (${errorText(error)}).`);
     }
-    if (this.active) return;
+    if (this.active && !this.offPending) return;
     const { requireDoorClosed, requireRemoteStart } = this.options;
     if ((requireDoorClosed || requireRemoteStart) && !this.status) {
       throw new CommandRefused('Not started: the sauna does not report its door and remote-use status.');
@@ -604,6 +646,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
   }
+}
+
+/** Harvia sends milliseconds; accept seconds as well. */
+function toMs(timestamp: number): number {
+  return timestamp < 1e11 ? timestamp * 1000 : timestamp;
 }
 
 /** Stop waiting when the time is up, even where the work itself cannot be stopped. */
