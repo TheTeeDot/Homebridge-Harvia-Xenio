@@ -60,9 +60,14 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Create the GitHub release
+      - name: Put the notes on the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          # The tag may have been made by creating the release on the GitHub website.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
