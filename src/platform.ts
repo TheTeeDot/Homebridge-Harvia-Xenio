@@ -156,7 +156,7 @@ export class HarviaXenioPlatform implements DynamicPlatformPlugin {
       }
       const accessory = existing ?? new this.api.platformAccessory(`${label} ${ACCESSORY_LABELS[kind]}`, uuid);
       accessory.context = { deviceId: id, kind, saunaName: label };
-      new SaunaAccessory(this.api, log, accessory, sauna, kind);
+      new SaunaAccessory(this.api, log, accessory, sauna, kind, settings.features.dehumidifier);
       if (!existing) {
         this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
         this.cached.set(uuid, accessory);

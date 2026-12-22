@@ -35,6 +35,8 @@ export class SaunaAccessory {
     private readonly accessory: PlatformAccessory,
     private readonly sauna: Sauna,
     kind: AccessoryKind,
+    /** Whether the Dehumidifier accessory is there to show that the sauna is drying. */
+    private readonly showsDrying: boolean,
   ) {
     const { Service: S, Characteristic: C } = api.hap;
     accessory.getService(S.AccessoryInformation)
@@ -58,8 +60,10 @@ export class SaunaAccessory {
         service.getCharacteristic(C.CurrentTemperature).setProps({ minValue: -50, maxValue: 150 });
         this.bind(service, C.TargetHeatingCoolingState, () => (sauna.isOn ? HEAT : OFF),
           (value) => (value === HEAT ? sauna.turnOn() : sauna.turnOff()), { validValues: [OFF, HEAT] });
-        // While drying the mode is Off, but the heater is running and must not look cold.
-        this.bind(service, C.CurrentHeatingCoolingState, () => (sauna.isOn || sauna.isDrying ? HEAT : OFF));
+        // Drying is shown by the Dehumidifier accessory. Without it, the heat has to show here:
+        // the mode is Off, but the heater is running.
+        this.bind(service, C.CurrentHeatingCoolingState,
+          () => (sauna.isOn || (sauna.isDrying && !this.showsDrying) ? HEAT : OFF));
         this.bind(service, C.CurrentTemperature, () => sauna.temperature);
         this.bind(service, C.TargetTemperature, () => {
           const target = sauna.number('targetTemp');

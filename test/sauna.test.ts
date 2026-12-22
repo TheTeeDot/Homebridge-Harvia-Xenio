@@ -8,7 +8,7 @@ import { sleep, until } from './fake-harvia.js';
 
 const FAST = {
   ...TIMINGS, commandDeadline: 80, settle: 20, startConfirm: 60, startRecheck: 20,
-  offChecks: [30, 30, 30], heatMismatch: 40,
+  offChecks: [30, 30, 30], heatMismatch: 40, dryingMax: 250,
 };
 const IDLE = { active: 0, statusCodes: 12, targetTemp: 80, targetRh: 0, onTime: 360, light: 0 };
 
@@ -376,4 +376,89 @@ test('"off" for a sauna that is off is skipped only when it could start drying',
   const plain = await setup({ dehumEn: 0 });
   await plain.sauna.turnOff();
   assert.deepEqual(plain.cloud.sent, [{ active: 0 }]);
+});
+
+async function drying(statusCodes = 12) {
+  const all = await setup({ active: 1, dehumEn: 1, statusCodes });
+  Object.assign(all.cloud.reported, { active: 0 });
+  all.sauna.applyState({ active: 0 }); // the session time ran out: no command was involved
+  await keepHeating(all.sauna, 70);
+  assert.deepEqual([all.sauna.isOn, all.sauna.isDrying], [false, true]);
+  assert.deepEqual(all.cloud.sent, []);
+  return all;
+}
+const later = (data: JsonObject) => frame(data, Date.now() + 1000);
+
+test('the dehumidifier setting alone does not mean drying', async () => {
+  const { sauna } = await setup({ active: 1, dehumEn: 1 });
+  sauna.applyTelemetry(frame({ heatOn: true, temperature: 80 }));
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  sauna.applyState({ active: 0 });
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [false, false]);
+});
+
+test('starting from Home while drying: accepted', async () => {
+  const { cloud, sauna } = await drying();
+  await sauna.turnOn();
+  assert.deepEqual(cloud.sent, [{ active: 1 }]);
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  sauna.applyState({ active: 1 });
+  sauna.applyTelemetry(later({ heatOn: true, temperature: 41 }));
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+});
+
+test('starting from Home while drying: refused by our check, or ignored by the panel', async () => {
+  const refused = await drying(4);
+  await assert.rejects(refused.sauna.turnOn(), /remote use is not switched on.*drying/);
+  assert.deepEqual(refused.cloud.sent, []);
+  assert.deepEqual([refused.sauna.isOn, refused.sauna.isDrying], [false, true]);
+
+  const ignored = await drying();
+  ignored.cloud.obeys = false;
+  await ignored.sauna.turnOn();
+  await until(() => ignored.cloud.sent.length === 2, 'the cancel');
+  assert.deepEqual([ignored.sauna.isOn, ignored.sauna.isDrying], [false, true]);
+});
+
+test('starting at the panel or in the app while drying, also when the state gets lost', async () => {
+  const reported = await drying();
+  reported.sauna.applyState({ active: 1 });
+  assert.deepEqual([reported.sauna.isOn, reported.sauna.isDrying], [true, false]);
+
+  const { sauna, logs } = await drying();
+  sauna.applyTelemetry(later({ heatOn: true, temperature: 76 }));
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  sauna.applyTelemetry(frame({ heatOn: true, temperature: 69 }, Date.now() + 2000)); // the door was opened
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  assert.ok(logs.some((line) => /no longer looks like drying/.test(line)));
+});
+
+test('changing the dehumidifier setting while drying changes nothing', async () => {
+  const { sauna } = await drying();
+  await sauna.setToggle('dehumEn', false);
+  sauna.applyTelemetry(later({ heatOn: true }));
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [false, true]);
+});
+
+test('heat that goes on past the interval is shown as on, and "off" does not hide it again', async () => {
+  const { cloud, sauna } = await drying();
+  await sleep(220);
+  sauna.changed(); // the poll calls this
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+  await sauna.turnOff();
+  assert.deepEqual(cloud.sent, [{ active: 0 }]);
+  await sleep(50);
+  let at = Date.now() + 5000;
+  sauna.applyTelemetry(frame({ heatOn: true }, at));
+  await sleep(10);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [true, false]);
+});
+
+test('drying is recognised again after a Homebridge restart', async () => {
+  const { sauna } = await setup({ active: 0, dehumEn: 1 });
+  await keepHeating(sauna, 41);
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [false, true]);
+  sauna.applyTelemetry(later({ heatOn: false })); // stopped at the panel
+  assert.deepEqual([sauna.isOn, sauna.isDrying], [false, false]);
 });

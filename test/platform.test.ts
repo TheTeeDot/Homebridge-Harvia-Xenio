@@ -200,6 +200,33 @@ test('the ready sensor of version 0.1.0 is converted', async () => {
   assert.equal(await get('readySensor', 'ContactSensor', 'ContactSensorState'), 0);
 });
 
+test('drying shows on the dehumidifier, or on the heater when that is left out', async (t) => {
+  for (const dehumidifier of [true, false]) {
+    begin();
+    harvia.sockets = [];
+    Object.assign(harvia.state, { active: 0, dehumEn: 1 });
+    launch({ dehumidifier });
+    await until(() => harvia.sockets.length === 4, 'the live feeds');
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 61_000 });
+    harvia.calls = [];
+    harvia.pushTelemetry({ heatOn: true, temperature: 41 });
+    await untilTicks(() => harvia.calls.some((call) => call.query.includes('getDeviceState')));
+    for (let i = 0; i < 20 && !logs.some((line) => /is drying/.test(line)); i += 1) {
+      harvia.pushTelemetry({ heatOn: true });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    t.mock.timers.reset();
+    const value = (kind: string, service: string, name: string) => characteristic(kind, service, name).value;
+    assert.equal(value('thermostat', 'Thermostat', 'TargetHeatingCoolingState'), 0);
+    assert.equal(value('sessionTimer', 'Valve', 'Active'), 0);
+    assert.equal(value('thermostat', 'Thermostat', 'CurrentHeatingCoolingState'), dehumidifier ? 0 : 1);
+    if (dehumidifier) {
+      assert.equal(value('dehumidifier', 'HumidifierDehumidifier', 'CurrentHumidifierDehumidifierState'), 3);
+    }
+    api.signalShutdown();
+  }
+});
+
 async function untilTicks(check: () => boolean): Promise<void> {
   for (let i = 0; i < 100_000 && !check(); i += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.ok(check());

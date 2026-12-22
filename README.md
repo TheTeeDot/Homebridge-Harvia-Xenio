@@ -2,7 +2,7 @@
 
 Control a Harvia Xenio WiFi sauna from Apple Home, through the same cloud as the MyHarvia app.
 
-> **Status: 0.2.0, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
+> **Status: 0.3.0, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
 > cloud. Stay near the sauna for the first starts and stops, and check the panel each time.
 
 ## Before you start the heater remotely
@@ -87,11 +87,26 @@ time runs out. According to
 heater is then on at 40 °C for 45 minutes, together with the fan if one is connected. This **cannot be stopped remotely**,
 only with the button on the panel.
 
-While the sauna dries, the Heater accessory is set to Off but reports that it is heating, and the Dehumidifier accessory
-reports that it is dehumidifying. Because an "off" might start the drying, it is not sent to a sauna that is off already.
+While the sauna dries, the sauna shows as off and the Dehumidifier accessory shows that it is dehumidifying. If you leave
+that accessory out, the Heater accessory stays on Off but reports that it is heating, so that a running heater is never
+hidden.
 
-How the Harvia cloud reports drying is not known, so this part is an educated guess. If the cloud reports it like a normal
-session, the sauna is shown as on and the log says that it may still be on: check the panel.
+| What happens while drying | What the plugin does |
+|---|---|
+| You start the sauna in Home | Sends the start after the usual check, and shows a session once it is accepted. The manual says that this works with a safety switch. With a door switch (such as a reed sensor on the door), the start is refused: first stop the drying at the panel and switch remote use on again. The drying keeps showing, and the log gives these steps |
+| Someone starts it at the panel or in the MyHarvia app | Shows a session |
+| Someone stops the drying at the panel | Shows no drying and no session |
+| You press Off in Home | Nothing is sent, because it could not stop the drying. The log says so |
+| You change the dehumidifier setting | Applies to the next session; this drying still shows |
+| Homebridge restarts | Recognises the drying again within a few minutes |
+| The heat lasts more than 55 minutes, or the cabin warms up again above 50 °C | Stops calling it drying, shows the sauna as on and logs a warning |
+
+Because an "off" might start the drying, it is not sent to a sauna that is off already.
+
+**How the Harvia cloud reports drying is not known.** The plugin assumes that the state says "off" while the measurements
+keep reporting heat. It takes a minute or two to be sure. If the cloud keeps saying "on" instead, drying cannot be told
+apart from a failed "off", so the sauna stays shown as on and the log says to check the panel. Those log messages contain
+the values needed to improve this.
 
 Turning off the accessory in the plugin settings only hides it. It does not change the setting on the panel.
 

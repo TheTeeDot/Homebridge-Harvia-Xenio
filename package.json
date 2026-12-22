@@ -1,7 +1,7 @@
 {
   "name": "homebridge-harvia-xenio",
   "displayName": "Harvia Xenio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Homebridge plugin for Harvia Xenio WiFi sauna controllers, using the MyHarvia cloud.",
   "author": "TheTeeDot",
   "license": "MIT",
