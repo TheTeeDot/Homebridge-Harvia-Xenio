@@ -198,8 +198,8 @@ async function fakeCognito(user: string, password: string) {
     'BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF',
   ].join(''));
   const g = 2n;
-  const pad = (value: bigint | string): Buffer => {
-    let hex = typeof value === 'bigint' ? value.toString(16) : value;
+  const pad = (value: bigint): Buffer => {
+    let hex = value.toString(16);
     if (hex.length % 2) hex = `0${hex}`;
     return Buffer.from(/^[89a-f]/i.test(hex) ? `00${hex}` : hex, 'hex');
   };
@@ -221,7 +221,8 @@ async function fakeCognito(user: string, password: string) {
   };
 
   const salt = randomBytes(16).toString('hex');
-  const v = pow(g, int(hash(pad(salt), hash(`Pool${user}:${password}`))));
+  // As in Amazon's own clients, the salt is a number: a zero byte in front of it does not count.
+  const v = pow(g, int(hash(pad(BigInt(`0x${salt}`)), hash(`Pool${user}:${password}`))));
   const b = int(randomBytes(128));
   const B = (int(hash(pad(N), pad(g))) * v + pow(g, b)) % N;
   const secretBlock = randomBytes(32);
