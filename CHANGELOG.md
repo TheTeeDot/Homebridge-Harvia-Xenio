@@ -4,6 +4,21 @@ All notable changes to this plugin. Versions follow [Semantic Versioning](https:
 
 No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
 
+## 0.4.2 - 2026-12-26
+
+### Fixed
+
+These three only matter when Harvia wrongly says that the sauna is off while it is heating:
+
+- Home went back to "off" when the measurements stopped for ten minutes. It now stays on until they say that the heat is off.
+- Home went back to "off" when the heater paused at its target temperature. The heat now has to be off for five minutes.
+- Such a pause also counted as the confirmation of an "off", which was then not sent again.
+
+### Security
+
+- Answers from Harvia are limited to 1 MB, as live messages already were.
+- Error texts from Harvia can no longer add lines or terminal codes to the Homebridge log.
+
 ## 0.4.1 - 2026-12-22
 
 ### Fixed

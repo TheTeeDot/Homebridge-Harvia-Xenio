@@ -46,6 +46,8 @@ export const TIMINGS = {
   offChecks: [10_000, 15_000, 30_000, 60_000, 120_000, 300_000],
   heatMismatch: 60_000,
   telemetryStale: 10 * 60_000,
+  /** The heater also pauses at the target temperature, so only a longer pause means that it is off. */
+  heatPause: 5 * 60_000,
   /** The interval takes 45 minutes; allow for late reports. */
   dryingMax: 55 * 60_000,
 };
@@ -97,6 +99,8 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private frame: { data: JsonObject; receivedAt: number; timestamp: number | undefined } | undefined;
   private mismatchRechecked = false;
   private heatingDespiteOff = false;
+  /** Since when the measurements report no heat. */
+  private heatOffSince: number | undefined;
   private lowestSinceOff: number | undefined;
   /** The dehumidifier setting was on when the last session ended; changing it later does not matter. */
   private dryingPossible = false;
@@ -193,9 +197,13 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     return override && Date.now() < override.until ? override.value : this.settings.get(key);
   }
 
+  /** Holds when the measurements stop coming: silence does not mean that the heater is off. */
   private get isHeatingDespiteOff(): boolean {
-    return this.heatingDespiteOff && this.frame !== undefined
-      && Date.now() - this.frame.receivedAt < this.timings.telemetryStale;
+    return this.heatingDespiteOff && !this.heatHasEnded;
+  }
+
+  private get heatHasEnded(): boolean {
+    return this.heatOffSince !== undefined && Date.now() - this.heatOffSince >= this.timings.heatPause;
   }
 
   // ── What the cloud reports ───────────────────────────────────────────
@@ -296,10 +304,11 @@ export class Sauna extends EventEmitter<{ change: [] }> {
    * frames keep reporting heat, believe the heat.
    */
   private compareHeatWithState(heatOn: boolean | undefined): void {
+    if (heatOn === true) this.heatOffSince = undefined;
     if (heatOn === false) {
-      this.heatingDespiteOff = false;
-      this.dryingRuledOut = false;
-      this.mismatchRechecked = false;
+      this.heatOffSince ??= Date.now();
+      // A session that runs unnoticed may only be pausing at its target; classifyHeat() ends it later.
+      if (!this.heatingDespiteOff || this.drying) this.forgetHeat();
     }
     if (heatOn !== true || this.active !== false || this.expectedActive !== undefined) return;
     if (Date.now() - this.offSince < this.timings.heatMismatch) return;
@@ -315,12 +324,22 @@ export class Sauna extends EventEmitter<{ change: [] }> {
     }
   }
 
+  private forgetHeat(): void {
+    this.heatingDespiteOff = false;
+    this.dryingRuledOut = false;
+    this.mismatchRechecked = false;
+  }
+
   /**
    * Heat while the state says off is either drying or a sauna that is running
    * unnoticed. Drying needs the setting to have been on when the session ended,
    * has to end in time, and must not warm the cabin up. Otherwise it is "on".
    */
   private classifyHeat(): void {
+    if (this.heatingDespiteOff && this.heatHasEnded) this.forgetHeat();
+    // Drying ends by itself, so without measurements it is over when its time is.
+    if (this.drying && Date.now() - this.offSince > this.timings.dryingMax && this.frame
+      && Date.now() - this.frame.receivedAt >= this.timings.telemetryStale) this.forgetHeat();
     if (this.active !== false || !this.isHeatingDespiteOff) {
       this.drying = false;
       return;
@@ -530,7 +549,7 @@ export class Sauna extends EventEmitter<{ change: [] }> {
   private async offLoop(seq: number, sent: boolean, minimumChecks: number, needsMeasurement: boolean): Promise<void> {
     const startedAt = Date.now();
     const measuredOff = (): boolean =>
-      this.frame !== undefined && this.frame.receivedAt >= startedAt && toBool(this.frame.data.heatOn) === false;
+      this.frame !== undefined && this.frame.receivedAt >= startedAt && this.heatHasEnded;
     const isCurrent = (): boolean => seq === this.powerSeq && !this.disposed;
     const sendOff = async (): Promise<void> => {
       try {

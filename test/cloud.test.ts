@@ -48,6 +48,16 @@ test('an error inside an HTTP 200 is a failure', async () => {
   assert.equal(harvia.calls.length, 3); // commands are not repeated blindly
 });
 
+test('an error text cannot fake log lines', async () => {
+  harvia.intercept = () => ({ body: { errors: [{ message: 'x\n[Harvia] fake\u001b[2J\u2028y' }] } });
+  await assert.rejects(client.getDeviceIds(), { message: 'Harvia rejected the request: x [Harvia] fake [2J y' });
+});
+
+test('an endless answer is cut off', async () => {
+  harvia.intercept = () => ({ body: 'x'.repeat(2 * 1024 * 1024) });
+  await assert.rejects(client.getDeviceIds(), /too large/);
+});
+
 test('a refused token leads to one new login and one repeat', async () => {
   harvia.intercept = (call) => (call.token === 'token-1' ? { status: 401, body: {} } : undefined);
   await client.requestStateChange('xenio-1', { light: 1 });
@@ -188,8 +198,8 @@ async function fakeCognito(user: string, password: string) {
     'BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF',
   ].join(''));
   const g = 2n;
-  const pad = (value: bigint | string): Buffer => {
-    let hex = typeof value === 'bigint' ? value.toString(16) : value;
+  const pad = (value: bigint): Buffer => {
+    let hex = value.toString(16);
     if (hex.length % 2) hex = `0${hex}`;
     return Buffer.from(/^[89a-f]/i.test(hex) ? `00${hex}` : hex, 'hex');
   };
@@ -211,7 +221,8 @@ async function fakeCognito(user: string, password: string) {
   };
 
   const salt = randomBytes(16).toString('hex');
-  const v = pow(g, int(hash(pad(salt), hash(`Pool${user}:${password}`))));
+  // As in Amazon's own clients, the salt is a number: a zero byte in front of it does not count.
+  const v = pow(g, int(hash(pad(BigInt(`0x${salt}`)), hash(`Pool${user}:${password}`))));
   const b = int(randomBytes(128));
   const B = (int(hash(pad(N), pad(g))) * v + pow(g, b)) % N;
   const secretBlock = randomBytes(32);

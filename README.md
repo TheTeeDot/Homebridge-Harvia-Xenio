@@ -2,7 +2,7 @@
 
 Control a Harvia Xenio WiFi sauna from Apple Home, through the same cloud as the MyHarvia app.
 
-> **Status: 0.4.1, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
+> **Status: 0.4.2, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
 > cloud. Stay near the sauna for the first starts and stops, and check the panel each time.
 
 ## Before you start the heater remotely
@@ -14,6 +14,10 @@ Harvia's panels have to be made ready for remote use: with the heater off,
 [hold the heater button for three seconds](https://support.harvia.com/hc/en-gb/articles/22159127041308). Where a door
 switch is the safety device, this is needed again after every session and every time the door opens. The plugin cannot do
 this step for you.
+
+Everyone you share your Apple Home with can start the sauna once remote use is on, and so may anyone who can talk to your
+HomePod, because Siri treats the heater as an ordinary thermostat. Switch on remote use at the panel only when you plan to
+use it.
 
 ## Install
 
@@ -70,7 +74,8 @@ and logs an error if the sauna never confirms. If you ask for a start meanwhile 
 followed up.
 
 **What is shown.** If Harvia cannot be reached for about five minutes, the accessories show "No Response" instead of the last
-known state. If the state says off but the sauna keeps reporting heat, it is shown as on.
+known state. If the state says off but the sauna keeps reporting heat, it is shown as on until it has reported no heat for
+five minutes.
 
 **Humidity limit.** Target temperature plus target humidity is kept at 140 or below, as in the MyHarvia app. Raising the
 temperature can therefore lower the target humidity.

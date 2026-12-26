@@ -4,6 +4,8 @@ import { ApiError, ConnectionError, errorText, TokenRejectedError } from './erro
 
 const DISCOVERY_URL = 'https://prod.myharvia-cloud.net';
 const REQUEST_TIMEOUT_MS = 20_000;
+/** Real answers are a few kilobytes. */
+const MAX_ANSWER_BYTES = 1024 * 1024;
 const APPSYNC_URL = /^https:\/\/([\w-]+)\.appsync-api\.([\w-]+)\.amazonaws\.com\/graphql$/;
 /** The region in it becomes part of the login address. */
 const USER_POOL_ID = /^[a-z0-9-]+_[A-Za-z0-9]+$/;
@@ -162,7 +164,8 @@ export class HarviaClient implements SaunaCloud {
     // AppSync reports failures inside an HTTP 200, so the body decides.
     if (errors.length > 0) {
       const text = errors.map((e) => String(e.message ?? e.errorType ?? 'unknown error')).join('; ');
-      throw new ApiError(`Harvia rejected the request: ${text.slice(0, 200)}`);
+      // This goes to the log, so it must not be able to fake log lines or control a terminal.
+      throw new ApiError(`Harvia rejected the request: ${text.slice(0, 200).replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ')}`);
     }
     if (status !== 200 || !isObject(body) || !isObject(body.data)) {
       throw new ApiError(`Harvia sent an unexpected answer (HTTP ${status})`);
@@ -213,8 +216,9 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ status: numb
   let text: string;
   try {
     response = await fetch(url, { ...init, redirect: 'error' });
-    text = await response.text();
+    text = await readText(response);
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     if (init.signal?.aborted) throw new ConnectionError('Harvia did not answer in time');
     const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
     throw new ConnectionError(`Could not reach Harvia: ${errorText(cause)}`);
@@ -226,3 +230,14 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ status: numb
   }
 }
 
+
+async function readText(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_ANSWER_BYTES) throw new ApiError('Harvia sent an answer that is too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
