@@ -2,8 +2,6 @@
 
 All notable changes to this plugin. Versions follow [Semantic Versioning](https://semver.org).
 
-No version has been tried on a real sauna yet. They were tested against a stand-in for the Harvia cloud.
-
 ## 0.4.2 - 2026-12-26
 
 ### Fixed
