@@ -2,9 +2,6 @@
 
 Control a Harvia Xenio WiFi sauna from Apple Home, through the same cloud as the MyHarvia app.
 
-> **Status: 0.4.2, not yet tried on a real sauna.** So far it has only been tested against a stand-in for the Harvia
-> cloud. Stay near the sauna for the first starts and stops, and check the panel each time.
-
 ## Before you start the heater remotely
 
 This plugin switches on a real heater. It is not a safety device and does not replace the door switch, the timer or
