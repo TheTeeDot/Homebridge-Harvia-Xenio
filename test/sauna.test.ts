@@ -8,7 +8,7 @@ import { sleep, until } from './fake-harvia.js';
 
 const FAST = {
   ...TIMINGS, commandDeadline: 80, settle: 20, startConfirm: 60, startRecheck: 20,
-  offChecks: [30, 30, 30], heatMismatch: 40, dryingMax: 250,
+  offChecks: [30, 30, 30], heatMismatch: 40, heatPause: 20, dryingMax: 250,
 };
 const IDLE = { active: 0, statusCodes: 12, targetTemp: 80, targetRh: 0, onTime: 360, light: 0 };
 
@@ -36,14 +36,14 @@ class FakeCloud {
 const open: Sauna[] = [];
 afterEach(() => open.splice(0).forEach((sauna) => sauna.dispose()));
 
-async function setup(reported: JsonObject = {}, options: Partial<SaunaOptions> = {}) {
+async function setup(reported: JsonObject = {}, options: Partial<SaunaOptions> = {}, timings: Partial<typeof TIMINGS> = {}) {
   const cloud = new FakeCloud();
   Object.assign(cloud.reported, reported);
   const logs: string[] = [];
   const add = (message: string): void => void logs.push(message);
   const sauna = new Sauna('xenio-1', cloud, {
     requireDoorClosed: true, requireRemoteStart: true, readyTemperature: undefined, staleAfterMs: 60_000, ...options,
-  }, { info: add, warn: add, error: add, debug: add }, FAST);
+  }, { info: add, warn: add, error: add, debug: add }, { ...FAST, ...timings });
   open.push(sauna);
   await sauna.refresh();
   return { cloud, sauna, logs };
@@ -276,7 +276,44 @@ test('lasting heat with the state at off is re-read, then shown as on', async ()
   sauna.applyTelemetry(frame({ heatOn: true }, ++at));
   assert.equal(sauna.isOn, true);
   sauna.applyTelemetry(frame({ heatOn: false }, ++at));
+  assert.equal(sauna.isOn, true, 'it may only be pausing at the target');
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(30);
+  assert.equal(sauna.isOn, true, 'heat again, so it was a pause');
+  sauna.applyTelemetry(frame({ heatOn: false }, ++at));
+  await sleep(30);
   assert.equal(sauna.isOn, false);
+});
+
+test('when the measurements stop, a heater that was running is not shown as off', async () => {
+  const { sauna } = await setup({}, {}, { telemetryStale: 40 });
+  let at = Date.now();
+  sauna.applyTelemetry(frame({ heatOn: true }, at));
+  await sleep(50);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(5);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(60);
+  await sauna.refresh();
+  assert.equal(sauna.isOn, true);
+  assert.equal(sauna.canStartRemotely, false);
+});
+
+test('a pause of the heater does not confirm an "off" when the state is wrong', async () => {
+  const { cloud, sauna } = await setup({}, {}, { heatPause: 70, offChecks: [30, 30, 30, 30, 30, 30] });
+  let at = Date.now();
+  sauna.applyTelemetry(frame({ heatOn: true }, at));
+  await sleep(50);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(5);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sauna.turnOff();
+  sauna.applyTelemetry(frame({ heatOn: false }, ++at));
+  await sleep(40);
+  sauna.applyTelemetry(frame({ heatOn: true }, ++at));
+  await sleep(30);
+  assert.ok(cloud.sent.length >= 3, '"off" is sent again');
+  assert.equal(sauna.isOn, true);
 });
 
 test('a push that arrives during a read is not overwritten by it', async () => {

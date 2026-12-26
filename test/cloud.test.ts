@@ -48,6 +48,16 @@ test('an error inside an HTTP 200 is a failure', async () => {
   assert.equal(harvia.calls.length, 3); // commands are not repeated blindly
 });
 
+test('an error text cannot fake log lines', async () => {
+  harvia.intercept = () => ({ body: { errors: [{ message: 'x\n[Harvia] fake\u001b[2J\u2028y' }] } });
+  await assert.rejects(client.getDeviceIds(), { message: 'Harvia rejected the request: x [Harvia] fake [2J y' });
+});
+
+test('an endless answer is cut off', async () => {
+  harvia.intercept = () => ({ body: 'x'.repeat(2 * 1024 * 1024) });
+  await assert.rejects(client.getDeviceIds(), /too large/);
+});
+
 test('a refused token leads to one new login and one repeat', async () => {
   harvia.intercept = (call) => (call.token === 'token-1' ? { status: 401, body: {} } : undefined);
   await client.requestStateChange('xenio-1', { light: 1 });

@@ -15,6 +15,10 @@ Harvia's panels have to be made ready for remote use: with the heater off,
 switch is the safety device, this is needed again after every session and every time the door opens. The plugin cannot do
 this step for you.
 
+Everyone you share your Apple Home with can start the sauna once remote use is on, and so may anyone who can talk to your
+HomePod, because Siri treats the heater as an ordinary thermostat. Switch on remote use at the panel only when you plan to
+use it.
+
 ## Install
 
 You need Homebridge 1.8 or later (2.x included), Node.js 22.12 or later, 24 or 26 (Homebridge 2.6 needs at least 22.20), and a sauna that works in the MyHarvia app.
@@ -70,7 +74,8 @@ and logs an error if the sauna never confirms. If you ask for a start meanwhile 
 followed up.
 
 **What is shown.** If Harvia cannot be reached for about five minutes, the accessories show "No Response" instead of the last
-known state. If the state says off but the sauna keeps reporting heat, it is shown as on.
+known state. If the state says off but the sauna keeps reporting heat, it is shown as on until it has reported no heat for
+five minutes.
 
 **Humidity limit.** Target temperature plus target humidity is kept at 140 or below, as in the MyHarvia app. Raising the
 temperature can therefore lower the target humidity.
